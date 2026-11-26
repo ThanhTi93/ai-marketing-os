@@ -1,0 +1,13 @@
+# Nhật ký Sửa lỗi (FIX LOG) — AI Marketing OS
+
+| Mã lỗi | File đã chỉnh sửa | Nội dung sửa chi tiết | Xác minh |
+| --- | --- | --- | --- |
+| **BUG-01** | `src/components/shared/knowledge-base-panel.tsx` | Lưu `kbList` & `docList` vào state cục bộ (đồng bộ `useEffect` với props server), cập nhật ngay khi tạo/lưu trữ/xóa tài liệu + hiển thị toast xác nhận xóa. | Verified trên Chrome Pass 3 |
+| **BUG-02** | `src/modules/knowledge/repository.ts`, `src/modules/marketing/repository.ts` | Thay thế subquery tương quan raw `sql` bị lệch scope cột bằng truy vấn `GROUP BY` chuẩn Drizzle có lọc `workspaceId` rõ ràng cho cả `listKnowledgeBases` (số tài liệu theo kho) và `listCampaigns` (số bài viết theo chiến dịch). | Verified trên Chrome Pass 3 (`1` → `0` chính xác) |
+| **BUG-03** | `src/components/shared/settings-workspace-panel.tsx` | Thêm state `saList` đồng bộ với prop `serviceAccounts`, cập nhật ngay `status: "revoked"` sau khi `DELETE` trả `200 OK`; đồng thời cập nhật tập quyền mặc định đầy đủ hơn khi tạo Service Account cho n8n. | Verified trên Chrome Pass 3 |
+| **BUG-04** | `src/components/shared/ai-workforce-panel.tsx` | Làm tròn `Number(agent.maxCostBudgetUsd.toFixed(4))` cả khi hiển thị trên thẻ lẫn khi mở form `Cấu hình`. | Verified trên Chrome Pass 3 (`0,3` sạch) |
+| **BUG-05** | `src/core/ai/providers/mock-provider.ts`, `tests/unit/qa-regression-fixes.test.ts` | Bổ sung `extractPromptSnippet` tách chính xác thẻ `<untrusted_user_input>` từ `buildGuardedPrompts` và parse JSON lấy trường `prompt`/`topic`/`seedKeyword`. Bổ sung unit test hồi quy dùng trực tiếp `buildGuardedPrompts`. | Verified qua Vitest (81/81 tests) |
+| **BUG-06** | `src/components/shared/phase-roadmap-view.tsx` | Cập nhật mô tả trạng thái hiện hành sang **Phase 5 — n8n Automation**. | Verified trên Chrome Pass 3 |
+| **BUG-07** | `src/components/shared/automation-panel.tsx`, `src/modules/automation/repository.ts` | Thêm `shrink-0 whitespace-nowrap` cho badge trạng thái `"Đang bật"` và đổi sắp xếp `listWorkflowDefinitions` theo `workflowDefinitions.name` (`01 → 05`). | Verified trên Chrome Pass 3 (`768px` & `1280px`) |
+| **BUG-08** | `src/components/shared/ai-workforce-panel.tsx` | Đổi breakpoint lưới thẻ Agent từ `xl:grid-cols-3` sang `2xl:grid-cols-3` để ở `1280px` hiển thị 2 cột thoáng, giữ 4 nút thao tác thẳng 1 hàng. | Verified trên Chrome Pass 3 (`1280x800`) |
+| **Polish / A11y** | `src/app/(auth)/login/page.tsx`, `src/components/shared/business-profile-panel.tsx`, `src/components/shared/campaigns-panel.tsx` | Việt hóa thông báo lỗi sai mật khẩu của Better Auth (`"Email hoặc mật khẩu không chính xác."`), thêm `aria-label` cho nút xóa sản phẩm/dịch vụ, thêm `aria-pressed` cho nút chọn kênh chiến dịch. | Verified trên Chrome Pass 3 + Build |

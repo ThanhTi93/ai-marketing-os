@@ -1,0 +1,110 @@
+{
+  "name": "04 - AI Marketing OS: Daily Operations & AI Cost Summary (21:00 ICT)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 21 * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-2100",
+      "name": "Daily 21:00 ICT Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/workflow-runs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "=daily-report-{{ $now.toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflowSlug: 'daily-analytics-report', triggerSource: 'n8n_cron', currentStep: 'collect_ai_metrics' }) }}"
+      },
+      "id": "start-report-run",
+      "name": "1. Start Report Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/agent-executions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        }
+      },
+      "id": "fetch-executions",
+      "name": "2. Collect AI Executions & Cost",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/workflow-runs/{{ $('1. Start Report Run').item.json.data.run.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'completed', currentStep: 'done', appendStepLog: { step: 'summary', status: 'completed', message: 'Tổng hợp xong chi phí & lượt chạy AI trong ngày.' }, summary: { totalExecutions: $json.data.total ?? 0, totalTokens: $json.data.totalTokens ?? 0, totalCostUsd: $json.data.totalCostUsd ?? 0, sampledCount: ($json.data.items || []).length } }) }}"
+      },
+      "id": "finish-report",
+      "name": "3. Save Daily Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 300]
+    }
+  ],
+  "connections": {
+    "Daily 21:00 ICT Trigger": {
+      "main": [[{ "node": "1. Start Report Run", "type": "main", "index": 0 }]]
+    },
+    "1. Start Report Run": {
+      "main": [[{ "node": "2. Collect AI Executions & Cost", "type": "main", "index": 0 }]]
+    },
+    "2. Collect AI Executions & Cost": {
+      "main": [[{ "node": "3. Save Daily Summary", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}

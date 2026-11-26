@@ -1,0 +1,81 @@
+{
+  "name": "05 - AI Marketing OS: Global Workflow Error Handler (HMAC Signed)",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "error-trigger",
+      "name": "n8n Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\nconst secret = String($env.AI_MARKETING_OS_WEBHOOK_SECRET || '').trim();\nif (secret.length < 16) {\n  throw new Error('AI_MARKETING_OS_WEBHOOK_SECRET is missing or shorter than 16 characters');\n}\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst deliveryId = 'n8n-err-' + Date.now() + '-' + crypto.randomBytes(4).toString('hex');\nconst payloadObj = {\n  event: 'workflow.failed',\n  workflowSlug: 'workflow-error-handler',\n  externalExecutionId: String($json.execution?.id || '').slice(0, 120),\n  step: String($json.execution?.lastNodeExecuted || 'unknown_node').slice(0, 120),\n  errorMessage: String($json.execution?.error?.message || 'n8n workflow execution failed').slice(0, 2000)\n};\nconst rawBody = JSON.stringify(payloadObj);\nconst signature = 'sha256=' + crypto.createHmac('sha256', secret).update(`${timestamp}.${deliveryId}.${rawBody}`).digest('hex');\nreturn [{ json: { timestamp, deliveryId, signature, rawBody } }];"
+      },
+      "id": "sign-hmac",
+      "name": "1. Sign HMAC-SHA256 Payload",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [480, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/webhooks/n8n",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-amos-timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "x-amos-delivery-id",
+              "value": "={{ $json.deliveryId }}"
+            },
+            {
+              "name": "x-amos-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "retry": {
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "send-webhook",
+      "name": "2. Report Failure to AI Marketing OS",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [760, 300]
+    }
+  ],
+  "connections": {
+    "n8n Error Trigger": {
+      "main": [[{ "node": "1. Sign HMAC-SHA256 Payload", "type": "main", "index": 0 }]]
+    },
+    "1. Sign HMAC-SHA256 Payload": {
+      "main": [[{ "node": "2. Report Failure to AI Marketing OS", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "notes": "Signs every error report with HMAC-SHA256 (timestamp + deliveryId + body) for replay-safe authentication."
+  }
+}

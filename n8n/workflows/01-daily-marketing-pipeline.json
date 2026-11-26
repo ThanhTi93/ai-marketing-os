@@ -1,0 +1,219 @@
+{
+  "name": "01 - AI Marketing OS: Daily Marketing Pipeline (Asia/Ho_Chi_Minh)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 7 * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-daily-0700",
+      "name": "Daily 07:00 ICT Trigger",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/workflow-runs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "=daily-pipeline-{{ $now.toFormat('yyyy-MM-dd') }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflowSlug: 'daily-marketing-pipeline', triggerSource: 'n8n_cron', currentStep: '1_research' }) }}",
+        "options": {
+          "retry": {
+            "maxTries": 3,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "start-run",
+      "name": "1. Start Workflow Run (Idempotent)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/research",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: 'Xu hướng và nhu cầu khách hàng hôm nay ' + $now.toFormat('yyyy-MM-dd'), marketSegment: 'Khách hàng mục tiêu theo Hồ sơ doanh nghiệp' }) }}",
+        "options": {
+          "retry": {
+            "maxTries": 3,
+            "waitBetweenTries": 3000
+          }
+        }
+      },
+      "id": "run-research",
+      "name": "2. Run Market Researcher",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [700, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/ideas",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ topic: $json.data.research.topic, desiredCount: 10, context: $json.data.research.summary }) }}",
+        "options": {
+          "retry": {
+            "maxTries": 3,
+            "waitBetweenTries": 3000
+          }
+        }
+      },
+      "id": "generate-ideas",
+      "name": "3. Generate 10 Deduplicated Ideas",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [940, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/contents",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ mode: 'ai', channel: 'facebook', ideaId: ($json.data.ideas.find(i => !i.isDuplicate) || $json.data.ideas[0])?.id, title: ($json.data.ideas.find(i => !i.isDuplicate) || $json.data.ideas[0])?.title }) }}",
+        "options": {
+          "retry": {
+            "maxTries": 3,
+            "waitBetweenTries": 3000
+          }
+        }
+      },
+      "id": "generate-content",
+      "name": "4. Produce Top Idea Content",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1180, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/contents/{{ $json.data.item.id }}/review",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "retry": {
+            "maxTries": 2,
+            "waitBetweenTries": 2000
+          }
+        }
+      },
+      "id": "quality-gate",
+      "name": "5. Run 100-Point Quality Gate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1420, 300]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/workflow-runs/{{ $('1. Start Workflow Run (Idempotent)').item.json.data.run.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'completed', currentStep: 'completed', appendStepLog: { step: 'quality_gate', status: 'completed', message: 'Quality Gate verdict: ' + $json.data.review.finalDecision + ' (' + $json.data.review.totalScore + '/100)' }, summary: { contentId: $json.data.item.id, score: $json.data.review.totalScore, verdict: $json.data.review.finalDecision } }) }}"
+      },
+      "id": "complete-run",
+      "name": "6. Complete Workflow Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1660, 300]
+    }
+  ],
+  "connections": {
+    "Daily 07:00 ICT Trigger": {
+      "main": [[{ "node": "1. Start Workflow Run (Idempotent)", "type": "main", "index": 0 }]]
+    },
+    "1. Start Workflow Run (Idempotent)": {
+      "main": [[{ "node": "2. Run Market Researcher", "type": "main", "index": 0 }]]
+    },
+    "2. Run Market Researcher": {
+      "main": [[{ "node": "3. Generate 10 Deduplicated Ideas", "type": "main", "index": 0 }]]
+    },
+    "3. Generate 10 Deduplicated Ideas": {
+      "main": [[{ "node": "4. Produce Top Idea Content", "type": "main", "index": 0 }]]
+    },
+    "4. Produce Top Idea Content": {
+      "main": [[{ "node": "5. Run 100-Point Quality Gate", "type": "main", "index": 0 }]]
+    },
+    "5. Run 100-Point Quality Gate": {
+      "main": [[{ "node": "6. Complete Workflow Run", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "notes": "Zero hardcoded credentials. Configure AI_MARKETING_OS_BASE_URL, AI_MARKETING_OS_WORKSPACE_ID, AI_MARKETING_OS_SERVICE_TOKEN in n8n environment variables."
+  }
+}

@@ -1,0 +1,169 @@
+{
+  "name": "02 - AI Marketing OS: Bounded Content Revision Loop (Max 5)",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "amos-revise-content",
+        "authentication": "headerAuth",
+        "responseMode": "onReceived"
+      },
+      "id": "webhook-trigger",
+      "name": "Webhook Trigger (contentId)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [180, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawId = String($json.body?.contentId || '').trim();\nif (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(rawId)) {\n  throw new Error('Invalid contentId UUID in webhook payload');\n}\nreturn [{ json: { contentId: rawId, encodedContentId: encodeURIComponent(rawId) } }];"
+      },
+      "id": "validate-content-id",
+      "name": "0. Validate contentId UUID",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [400, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/workflow-runs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "=revise-{{ $json.contentId }}-{{ $execution.id }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflowSlug: 'content-review-revision-loop', triggerSource: 'n8n_webhook', currentStep: 'revise_cycle', summary: { contentId: $json.contentId } }) }}"
+      },
+      "id": "start-revise-run",
+      "name": "1. Start Revision Workflow Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [640, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/contents/{{ $('0. Validate contentId UUID').first().json.encodedContentId }}/revise",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "options": {
+          "retry": {
+            "maxTries": 2,
+            "waitBetweenTries": 2500
+          }
+        }
+      },
+      "id": "call-revise",
+      "name": "2. Run Bounded AI Revise & Quality Gate",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [900, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "cond-status-revise",
+              "leftValue": "={{ $json.data.item.status }}",
+              "rightValue": "revise",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            },
+            {
+              "id": "cond-under-cap",
+              "leftValue": "={{ $json.data.item.revisionCount }}",
+              "rightValue": 5,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        }
+      },
+      "id": "check-continue",
+      "name": "3. Needs Another Revision (< 5)?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1160, 300]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/workflow-runs/{{ $('1. Start Revision Workflow Run').first().json.data.run.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: $json.data.escalatedToManualReview ? 'needs_manual_review' : 'completed', currentStep: 'done', summary: { finalStatus: $json.data.item.status, revisionCount: $json.data.item.revisionCount, latestScore: $json.data.item.latestScore } }) }}"
+      },
+      "id": "finish-revise-run",
+      "name": "4. Finalize Workflow Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1440, 420]
+    }
+  ],
+  "connections": {
+    "Webhook Trigger (contentId)": {
+      "main": [[{ "node": "0. Validate contentId UUID", "type": "main", "index": 0 }]]
+    },
+    "0. Validate contentId UUID": {
+      "main": [[{ "node": "1. Start Revision Workflow Run", "type": "main", "index": 0 }]]
+    },
+    "1. Start Revision Workflow Run": {
+      "main": [[{ "node": "2. Run Bounded AI Revise & Quality Gate", "type": "main", "index": 0 }]]
+    },
+    "2. Run Bounded AI Revise & Quality Gate": {
+      "main": [[{ "node": "3. Needs Another Revision (< 5)?", "type": "main", "index": 0 }]]
+    },
+    "3. Needs Another Revision (< 5)?": {
+      "main": [
+        [{ "node": "2. Run Bounded AI Revise & Quality Gate", "type": "main", "index": 0 }],
+        [{ "node": "4. Finalize Workflow Run", "type": "main", "index": 0 }]
+      ]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "notes": "Configure Header Auth credential on the Webhook node after import. Validates contentId UUID and enforces hard maxRevisions = 5."
+  }
+}

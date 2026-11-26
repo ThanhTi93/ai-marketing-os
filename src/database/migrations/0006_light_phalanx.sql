@@ -1,0 +1,2 @@
+ALTER TABLE "publishing_jobs" ADD COLUMN "media_url" text;--> statement-breakpoint
+CREATE UNIQUE INDEX "publishing_jobs_active_unique_idx" ON "publishing_jobs" USING btree ("workspace_id","content_item_id","approved_version","integration_id") WHERE "publishing_jobs"."status" IN ('publishing', 'published') AND "publishing_jobs"."integration_id" IS NOT NULL;

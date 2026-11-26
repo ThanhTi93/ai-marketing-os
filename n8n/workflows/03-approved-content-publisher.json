@@ -1,0 +1,111 @@
+{
+  "name": "03 - AI Marketing OS: Approved Content Calendar Poller",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "*/15 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "cron-15m",
+      "name": "Every 15 Minutes (ICT)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/workflow-runs",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            },
+            {
+              "name": "Idempotency-Key",
+              "value": "=publisher-poll-{{ $now.toFormat('yyyy-MM-dd-HH-mm') }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ workflowSlug: 'approved-content-publisher', triggerSource: 'n8n_cron', currentStep: 'poll_calendar' }) }}"
+      },
+      "id": "start-pub-run",
+      "name": "1. Start Publisher Poll Run",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [460, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/calendar",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        }
+      },
+      "id": "fetch-calendar",
+      "name": "2. Fetch Scheduled Approved Entries",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [720, 300]
+    },
+    {
+      "parameters": {
+        "method": "PATCH",
+        "url": "={{ $env.AI_MARKETING_OS_BASE_URL }}/api/v1/workspaces/{{ $env.AI_MARKETING_OS_WORKSPACE_ID }}/workflow-runs/{{ $('1. Start Publisher Poll Run').item.json.data.run.id }}",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.AI_MARKETING_OS_SERVICE_TOKEN }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ status: 'completed', currentStep: 'done', appendStepLog: { step: 'poll_calendar', status: 'completed', message: 'Đã kiểm tra ' + ($json.data.entries || []).length + ' mục lịch đăng bài.' }, summary: { totalCalendarEntries: ($json.data.entries || []).length, dueApprovedCount: ($json.data.entries || []).filter(e => e.status === 'scheduled' && new Date(e.scheduledFor) <= new Date()).length } }) }}"
+      },
+      "id": "complete-pub-run",
+      "name": "3. Record Poll Summary",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [980, 300]
+    }
+  ],
+  "connections": {
+    "Every 15 Minutes (ICT)": {
+      "main": [[{ "node": "1. Start Publisher Poll Run", "type": "main", "index": 0 }]]
+    },
+    "1. Start Publisher Poll Run": {
+      "main": [[{ "node": "2. Fetch Scheduled Approved Entries", "type": "main", "index": 0 }]]
+    },
+    "2. Fetch Scheduled Approved Entries": {
+      "main": [[{ "node": "3. Record Poll Summary", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "timezone": "Asia/Ho_Chi_Minh",
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false,
+    "notes": "Phase 6 active: polls scheduled approved calendar entries and can dispatch to POST /api/v1/workspaces/{id}/publishing/jobs with Idempotency-Key."
+  }
+}
