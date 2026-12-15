@@ -22,7 +22,13 @@ export async function GET(request: Request) {
     enforceRateLimit(request, apiRateLimiter, "workspaces:list");
     const actor = await requireUserActor(request);
     const service = new WorkspaceService();
+    const url = new URL(request.url);
+    const detailed = url.searchParams.get("detailed") === "1";
     const workspaces = await service.listUserWorkspaces(actor.userId);
+    if (detailed) {
+      const businesses = await service.listUserBusinesses(actor.userId);
+      return apiSuccess({ workspaces, businesses }, correlationId);
+    }
     return apiSuccess({ workspaces }, correlationId);
   } catch (error) {
     return apiError(error, correlationId);

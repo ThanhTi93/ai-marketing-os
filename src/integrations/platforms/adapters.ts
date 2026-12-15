@@ -4,7 +4,12 @@ import {
   assertSafeOutboundUrl,
   safeHttpsRequest,
 } from "@/core/security/ssrf";
+import {
+  htmlToCleanMarkdown,
+  isWordPressEndpoint,
+} from "@/lib/html-to-markdown";
 import { scrubExactSecrets } from "@/lib/logger";
+import { resolveGoogleAccessToken } from "@/modules/integrations/google-oauth";
 import type {
   AdapterConfig,
   IntegrationHealthResult,
@@ -16,6 +21,39 @@ import type {
 
 const ADAPTER_TIMEOUT_MS = 15_000;
 const MAX_RESPONSE_BYTES = 64 * 1024; // 64 KB cap against upstream OOM
+
+function deriveCmsBlogTags(payload: PublishContentPayload): string[] {
+  const seen = new Set<string>();
+  const tags: string[] = [];
+  const pushTag = (raw: string) => {
+    const cleaned = raw
+      .replace(/^#+/, "")
+      .replace(/[_-]+/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .toLowerCase();
+    if (cleaned.length < 2 || cleaned.length > 40) return;
+    if (seen.has(cleaned)) return;
+    seen.add(cleaned);
+    tags.push(cleaned);
+  };
+
+  for (const h of payload.hashtags) {
+    if (tags.length >= 5) break;
+    pushTag(h);
+  }
+  if (payload.seoMeta?.primaryKeyword && tags.length < 5) {
+    pushTag(payload.seoMeta.primaryKeyword);
+  }
+  if (tags.length === 0 && payload.seoMeta?.slug) {
+    const slugParts = payload.seoMeta.slug
+      .split("-")
+      .filter((w) => w.length >= 3)
+      .slice(0, 3);
+    if (slugParts.length > 0) pushTag(slugParts.join(" "));
+  }
+  return tags.slice(0, 5);
+}
 
 function composePostText(payload: PublishContentPayload): string {
   const parts = [
@@ -537,15 +575,173 @@ class WebsiteCmsPlatformAdapter implements PlatformAdapter {
     }
 
     try {
-      const bodyStr = JSON.stringify({
-        title: payload.title,
-        content: composePostText(payload),
-        slug: payload.seoMeta?.slug || undefined,
-        status: "publish",
-        meta: payload.seoMeta ?? {},
-      });
+      const updateTarget = payload.seoMeta?.cmsUpdateTarget;
+      const isCmsCreate = Boolean(
+        updateTarget &&
+          updateTarget.action === "create" &&
+          updateTarget.collection,
+      );
+      const isCmsUpdate = Boolean(
+        !isCmsCreate &&
+          updateTarget &&
+          updateTarget.collection &&
+          (updateTarget.targetId !== undefined || updateTarget.slug),
+      );
+
+      let method: "POST" | "PATCH" = "POST";
+      let bodyStr: string;
+
+      if (isCmsCreate && updateTarget) {
+        method = "POST";
+        const col = updateTarget.collection.trim().toLowerCase();
+        let editedJson: Record<string, unknown> | null = null;
+        try {
+          const parsedBody = JSON.parse(payload.body.trim()) as unknown;
+          if (
+            parsedBody &&
+            typeof parsedBody === "object" &&
+            !Array.isArray(parsedBody)
+          ) {
+            editedJson = parsedBody as Record<string, unknown>;
+          }
+        } catch {
+          // keep proposedData
+        }
+        const baseData: Record<string, unknown> = {
+          ...(updateTarget.proposedData ?? {}),
+          ...(editedJson ?? {}),
+          ...(payload.extraCmsFields ?? {}),
+        };
+        delete baseData.id;
+        delete baseData.created_at;
+        delete baseData.id_author;
+        if (payload.mediaUrl?.trim()) {
+          const media = payload.mediaUrl.trim();
+          if (col === "episodes" || "banner" in baseData) {
+            baseData.banner = media;
+          } else if ("imgUrl" in baseData) {
+            baseData.imgUrl = media;
+          } else if ("img_url" in baseData) {
+            baseData.img_url = media;
+          } else if ("image_url" in baseData) {
+            baseData.image_url = media;
+          } else if ("avatar_url" in baseData) {
+            baseData.avatar_url = media;
+          } else {
+            baseData.thumbnail_url = media;
+            baseData.imgUrl = media;
+          }
+        }
+        bodyStr = JSON.stringify({
+          collection: col,
+          data: baseData,
+        });
+      } else if (isCmsUpdate && updateTarget) {
+        method = "PATCH";
+        const baseData: Record<string, unknown> = {
+          ...(updateTarget.proposedData ?? {}),
+          ...(payload.extraCmsFields ?? {}),
+        };
+        delete baseData.id;
+        delete baseData.created_at;
+        delete baseData.id_author;
+
+        const col = updateTarget.collection.trim().toLowerCase();
+        const isBlogCol =
+          col === "blog_posts" || col === "posts" || col === "news";
+        if (isBlogCol) {
+          if (payload.title.trim()) baseData.title = payload.title.trim();
+          const rawBody = payload.body
+            .replace(/<h1[^>]*>[\s\S]*?<\/h1>\s*/gi, "")
+            .trim();
+          const formattedBody = isWordPressEndpoint(config.endpointUrl)
+            ? rawBody
+            : htmlToCleanMarkdown(rawBody);
+          if (formattedBody) {
+            if ("content" in baseData || !("body" in baseData)) {
+              baseData.content = formattedBody;
+            } else {
+              baseData.body = formattedBody;
+            }
+          }
+          if (payload.hook.trim() && "summary" in baseData) {
+            baseData.summary = payload.hook.trim();
+          }
+          if (payload.seoMeta?.metaTitle?.trim()) {
+            baseData.meta_title = payload.seoMeta.metaTitle.trim().slice(0, 160);
+          }
+          if (payload.seoMeta?.metaDescription?.trim()) {
+            baseData.meta_description = payload.seoMeta.metaDescription
+              .trim()
+              .slice(0, 320);
+          }
+          const preservedSlug =
+            updateTarget.slug?.trim() || payload.seoMeta?.slug?.trim();
+          if (preservedSlug) {
+            baseData.slug = preservedSlug;
+          }
+          const derivedTags = deriveCmsBlogTags(payload);
+          if (derivedTags.length > 0) {
+            baseData.tags = derivedTags;
+          }
+          if (payload.mediaUrl?.trim()) {
+            baseData.thumbnail_url = payload.mediaUrl.trim();
+            if ("og_image" in baseData) {
+              baseData.og_image = payload.mediaUrl.trim();
+            }
+          }
+        } else if (payload.mediaUrl?.trim()) {
+          const media = payload.mediaUrl.trim();
+          if (col === "episodes" || "banner" in baseData) {
+            baseData.banner = media;
+          } else if ("imgUrl" in baseData) {
+            baseData.imgUrl = media;
+          } else if ("img_url" in baseData) {
+            baseData.img_url = media;
+          } else if ("image_url" in baseData) {
+            baseData.image_url = media;
+          } else if ("thumbnail_url" in baseData) {
+            baseData.thumbnail_url = media;
+          } else {
+            baseData.imgUrl = media;
+          }
+        }
+
+        bodyStr = JSON.stringify({
+          collection: col,
+          ...(updateTarget.targetId !== undefined
+            ? { id: updateTarget.targetId }
+            : {}),
+          ...(updateTarget.slug ? { slug: updateTarget.slug } : {}),
+          data: baseData,
+        });
+      } else {
+        const rawContent = composePostText(payload);
+        const formattedContent = isWordPressEndpoint(config.endpointUrl)
+          ? rawContent
+          : htmlToCleanMarkdown(rawContent);
+        const derivedTags = deriveCmsBlogTags(payload);
+        bodyStr = JSON.stringify({
+          title: payload.title,
+          content: formattedContent,
+          slug: payload.seoMeta?.slug || undefined,
+          status: "publish",
+          tags: derivedTags,
+          ...(payload.mediaUrl?.trim()
+            ? { thumbnail_url: payload.mediaUrl.trim() }
+            : {}),
+          meta: {
+            ...(payload.seoMeta ?? {}),
+            tags: derivedTags,
+            ...(payload.mediaUrl?.trim()
+              ? { ogImage: payload.mediaUrl.trim() }
+              : {}),
+          },
+        });
+      }
+
       const res = await safeHttpsRequest(config.endpointUrl, {
-        method: "POST",
+        method,
         headers: {
           Authorization: authHeader,
           "Content-Type": "application/json",
@@ -553,7 +749,7 @@ class WebsiteCmsPlatformAdapter implements PlatformAdapter {
         },
         body: bodyStr,
         timeoutMs: ADAPTER_TIMEOUT_MS,
-        maxResponseBytes: MAX_RESPONSE_BYTES,
+        maxResponseBytes: 1024 * 1024,
       });
       if (!res.ok) {
         return {
@@ -564,17 +760,115 @@ class WebsiteCmsPlatformAdapter implements PlatformAdapter {
             `Website CMS lỗi HTTP ${res.status}: ${res.text.slice(0, 300)}`,
             config,
           ),
-          summary: { httpStatus: res.status },
+          summary: { httpStatus: res.status, method },
         };
       }
-      const parsed = JSON.parse(res.text) as {
+      let parsed: {
         id?: string | number;
+        collection?: string;
         link?: string;
         url?: string;
-      };
+        item?: { slug?: string };
+      } = {};
+      try {
+        parsed = JSON.parse(res.text) as typeof parsed;
+      } catch {
+        const idMatch = /"id"\s*:\s*"([^"]+)"/.exec(res.text);
+        const colMatch = /"collection"\s*:\s*"([^"]+)"/.exec(res.text);
+        if (idMatch?.[1]) {
+          parsed = { id: idMatch[1], collection: colMatch?.[1] };
+        }
+      }
       const postId = parsed.id !== undefined ? String(parsed.id) : "";
-      const safeUrl =
+      // For custom CMS endpoints where legacy POST only accepts http(s) ogImage,
+      // follow up with PATCH so uploaded lightweight data:image/webp thumbnails persist immediately!
+      if (
+        !isCmsUpdate &&
+        !isCmsCreate &&
+        postId &&
+        payload.mediaUrl?.startsWith("data:image/") &&
+        !isWordPressEndpoint(config.endpointUrl)
+      ) {
+        try {
+          const patchBody = JSON.stringify({
+            collection: "blog_posts",
+            id: postId,
+            data: {
+              thumbnail_url: payload.mediaUrl,
+              og_image: payload.mediaUrl,
+            },
+          });
+          await safeHttpsRequest(config.endpointUrl, {
+            method: "PATCH",
+            headers: {
+              Authorization: authHeader,
+              "Content-Type": "application/json",
+              "Content-Length": String(Buffer.byteLength(patchBody)),
+            },
+            body: patchBody,
+            timeoutMs: ADAPTER_TIMEOUT_MS,
+            maxResponseBytes: 1024 * 1024,
+          });
+        } catch {
+          // Non-fatal: post was already created
+        }
+      }
+      let safeUrl =
         parseSafeExternalUrl(parsed.link) ?? parseSafeExternalUrl(parsed.url);
+      // If remote Website CMS returned a localhost URL (e.g. misconfigured NEXT_PUBLIC_SITE_URL on VPS)
+      // while the CMS endpoint itself is a public domain, preserve the path on the real public origin.
+      if (safeUrl && config.endpointUrl) {
+        try {
+          const parsedReturned = new URL(safeUrl);
+          const parsedEndpoint = new URL(config.endpointUrl);
+          const isReturnedLocal =
+            parsedReturned.hostname === "localhost" ||
+            parsedReturned.hostname === "127.0.0.1" ||
+            parsedReturned.hostname === "0.0.0.0" ||
+            parsedReturned.hostname === "::1";
+          const isEndpointLocal =
+            parsedEndpoint.hostname === "localhost" ||
+            parsedEndpoint.hostname === "127.0.0.1" ||
+            parsedEndpoint.hostname === "0.0.0.0" ||
+            parsedEndpoint.hostname === "::1";
+          if (isReturnedLocal && !isEndpointLocal) {
+            safeUrl = parseSafeExternalUrl(
+              `${parsedEndpoint.origin}${parsedReturned.pathname}${parsedReturned.search}${parsedReturned.hash}`,
+            );
+          }
+        } catch {
+          // ignore
+        }
+      }
+      if (!safeUrl && config.endpointUrl) {
+        try {
+          const origin = new URL(config.endpointUrl).origin;
+          const targetCol = (
+            parsed.collection ||
+            updateTarget?.collection ||
+            "blog_posts"
+          )
+            .trim()
+            .toLowerCase();
+          const pathPrefix =
+            targetCol === "blog_posts" ||
+            targetCol === "posts" ||
+            targetCol === "news"
+              ? "/blog"
+              : targetCol === "course_offers"
+                ? "/courses"
+                : `/${targetCol}`;
+          if (parsed.item?.slug) {
+            safeUrl = parseSafeExternalUrl(
+              `${origin}${pathPrefix}/${parsed.item.slug}`,
+            );
+          } else if (isCmsCreate || isCmsUpdate) {
+            safeUrl = parseSafeExternalUrl(`${origin}${pathPrefix}`);
+          }
+        } catch {
+          // ignore
+        }
+      }
       return {
         ok: Boolean(postId),
         executionMode: "live",
@@ -582,7 +876,7 @@ class WebsiteCmsPlatformAdapter implements PlatformAdapter {
         externalPostId: postId || undefined,
         externalPostUrl: safeUrl,
         errorMessage: postId ? undefined : "CMS không trả về ID bài viết.",
-        summary: { postId },
+        summary: { postId, method, updatedExisting: isCmsUpdate },
       };
     } catch (err) {
       return {
@@ -610,29 +904,74 @@ class GoogleAnalyticsSearchAdapter implements PlatformAdapter {
         checkedAt,
       };
     }
-    if (isTokenExpired(config.tokenExpiresAt)) {
-      return {
-        healthStatus: "expired",
-        message: `Google OAuth Token (${this.platform.toUpperCase()}) đã hết hạn.`,
-        checkedAt,
-      };
-    }
-    const token = config.credentials.accessToken?.trim();
-    if (!token) {
-      return {
-        healthStatus: "disconnected",
-        message: `Thiếu Google OAuth Token cho ${this.platform.toUpperCase()}.`,
-        checkedAt,
-      };
-    }
     try {
-      const res = await fetchWithTimeout(
-        "https://www.googleapis.com/oauth2/v3/userinfo",
-        {
-          method: "GET",
-          headers: { Authorization: `Bearer ${token}` },
-        },
-      );
+      const scope =
+        this.platform === "gsc"
+          ? "https://www.googleapis.com/auth/webmasters.readonly"
+          : "https://www.googleapis.com/auth/analytics.readonly";
+      const token = await resolveGoogleAccessToken(config.credentials, scope);
+      if (!token) {
+        if (isTokenExpired(config.tokenExpiresAt)) {
+          return {
+            healthStatus: "expired",
+            message: `Google OAuth Token (${this.platform.toUpperCase()}) đã hết hạn.`,
+            checkedAt,
+          };
+        }
+        return {
+          healthStatus: "disconnected",
+          message: `Thiếu thông tin xác thực hợp lệ cho ${this.platform.toUpperCase()} (hỗ trợ Service Account JSON, Refresh Token hoặc Access Token).`,
+          checkedAt,
+        };
+      }
+
+      const rawSite = config.accountIdentifier.trim();
+      const normalizedGscSite =
+        rawSite.startsWith("http://") ||
+        rawSite.startsWith("https://") ||
+        rawSite.startsWith("sc-domain:")
+          ? rawSite
+          : `sc-domain:${rawSite.replace(/^\/+|\/+$/g, "")}`;
+
+      const verifyUrl =
+        this.platform === "gsc"
+          ? `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(normalizedGscSite)}`
+          : `https://oauth2.googleapis.com/tokeninfo?access_token=${encodeURIComponent(token)}`;
+
+      const res = await fetchWithTimeout(verifyUrl, {
+        method: "GET",
+        headers:
+          this.platform === "gsc"
+            ? { Authorization: `Bearer ${token}` }
+            : undefined,
+      });
+
+      if (this.platform === "gsc" && res.status === 404) {
+        const listRes = await fetchWithTimeout(
+          "https://searchconsole.googleapis.com/webmasters/v3/sites",
+          {
+            method: "GET",
+            headers: { Authorization: `Bearer ${token}` },
+          },
+        ).catch(() => null);
+        if (listRes?.ok) {
+          const listData = (await listRes.json().catch(() => null)) as {
+            siteEntry?: Array<{ siteUrl?: string }>;
+          } | null;
+          const sites = (listData?.siteEntry ?? [])
+            .map((s) => s.siteUrl)
+            .filter((s): s is string => Boolean(s));
+          if (sites.length > 0) {
+            return {
+              healthStatus: "degraded",
+              httpStatus: 404,
+              message: `Sai định dạng Site URL "${config.accountIdentifier}". Trong GSC của bạn đang có: ${sites.join(", ")} — hãy xóa và nhập đúng chuỗi đó!`,
+              checkedAt,
+            };
+          }
+        }
+      }
+
       return {
         healthStatus: res.ok
           ? "healthy"
@@ -641,8 +980,10 @@ class GoogleAnalyticsSearchAdapter implements PlatformAdapter {
             : "degraded",
         httpStatus: res.status,
         message: res.ok
-          ? `Google OAuth (${this.platform.toUpperCase()}) đang hoạt động tốt.`
-          : `Google OAuth kiểm tra trả về HTTP ${res.status}.`,
+          ? this.platform === "gsc"
+            ? `Kết nối Google Search Console (${config.accountIdentifier}) hoạt động vĩnh viễn/hợp lệ!`
+            : `Google OAuth (${this.platform.toUpperCase()}) đang hoạt động tốt.`
+          : `Google API kiểm tra trả về HTTP ${res.status}.`,
         checkedAt,
       };
     } catch (err) {

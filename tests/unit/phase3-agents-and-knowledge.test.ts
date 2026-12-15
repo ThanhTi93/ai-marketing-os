@@ -32,11 +32,11 @@ describe("Phase 3 — 18 Marketing Agents & Business Knowledge Base", () => {
     ipAddress: "127.0.0.1",
   };
 
-  describe("18 Default Marketing Agents catalog integrity", () => {
-    it("defines exactly 18 unique agents with valid schemas, tools, permissions and 100-pt criteria", () => {
-      expect(DEFAULT_18_MARKETING_AGENTS).toHaveLength(18);
+  describe("21 Default Marketing Agents catalog integrity", () => {
+    it("defines exactly 21 unique agents with valid schemas, tools, permissions and 100-pt criteria", () => {
+      expect(DEFAULT_18_MARKETING_AGENTS).toHaveLength(21);
       const slugs = new Set(DEFAULT_18_MARKETING_AGENTS.map((a) => a.slug));
-      expect(slugs.size).toBe(18);
+      expect(slugs.size).toBe(21);
 
       const registry = createDefaultToolRegistry();
       const allowedPermSet = new Set<string>(ALLOWED_AGENT_PERMISSIONS);
@@ -279,7 +279,7 @@ describe("Phase 3 — 18 Marketing Agents & Business Knowledge Base", () => {
         "ws-1",
         "corr-seed-1",
       );
-      expect(first.createdCount).toBe(18);
+      expect(first.createdCount).toBe(21);
       expect(first.skippedCount).toBe(0);
 
       const second = await service.seedDefault18Agents(
@@ -288,7 +288,7 @@ describe("Phase 3 — 18 Marketing Agents & Business Knowledge Base", () => {
         "corr-seed-2",
       );
       expect(second.createdCount).toBe(0);
-      expect(second.skippedCount).toBe(18);
+      expect(second.skippedCount).toBe(21);
     });
 
     it("enforces Quality Gate hard-block invariants, least-privilege empty KB allowlist, and untrusted tool wrapping", async () => {

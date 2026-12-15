@@ -132,6 +132,12 @@ export function KnowledgeBasePanel({
     null,
   );
 
+  // ERP JSON Importer state
+  const [showErpImport, setShowErpImport] = React.useState(false);
+  const [erpSourceLabel, setErpSourceLabel] = React.useState("ERP Nhà Đất Bán");
+  const [erpRawJson, setErpRawJson] = React.useState("");
+  const [importingErp, setImportingErp] = React.useState(false);
+
   const [feedback, setFeedback] = React.useState<{
     type: "success" | "error";
     text: string;
@@ -442,11 +448,24 @@ export function KnowledgeBasePanel({
       {/* Knowledge Search Verification */}
       <Card>
         <CardHeader>
-          <div className="flex items-center gap-2">
-            <Search className="h-4 w-4 text-primary" />
-            <CardTitle className="text-base">
-              Kiểm thử Truy xuất Tri thức (Agent Retrieval Preview)
-            </CardTitle>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Search className="h-4 w-4 text-primary" />
+              <CardTitle className="text-base">
+                Kiểm thử Truy xuất Tri thức (Agent Retrieval Preview)
+              </CardTitle>
+            </div>
+            {canManage && (
+              <Button
+                type="button"
+                size="sm"
+                variant={showErpImport ? "secondary" : "outline"}
+                onClick={() => setShowErpImport((v) => !v)}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Import JSON Tài liệu / Sản phẩm
+              </Button>
+            )}
           </div>
           <CardDescription>
             Thử truy vấn như cách AI Agent tìm tài liệu trong workspace (hỗ trợ
@@ -470,6 +489,126 @@ export function KnowledgeBasePanel({
               Tìm kiếm
             </Button>
           </form>
+
+          {showErpImport && canManage && (
+            <div className="rounded-xl border border-indigo-200 bg-indigo-50/50 p-4 space-y-3 dark:border-indigo-900/60 dark:bg-indigo-950/25">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
+                    📦 Nạp giỏ hàng JSON từ ERP (`search/?format=json...`)
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    Dán nội dung JSON từ tab Response của ERP hoặc chọn file <code>.json</code>. Hệ thống tự tách tên, giá bán, mô tả, thông số và ảnh để AI tra cứu khi tạo nội dung.
+                  </p>
+                </div>
+                <label className="cursor-pointer rounded-md border border-border bg-background px-2.5 py-1 text-xs font-medium hover:bg-muted">
+                  Chọn file .json
+                  <input
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) return;
+                      const txt = await file.text();
+                      setErpRawJson(txt);
+                    }}
+                  />
+                </label>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                <div>
+                  <Label className="text-xs">Nhãn nguồn dữ liệu</Label>
+                  <Input
+                    value={erpSourceLabel}
+                    onChange={(e) => setErpSourceLabel(e.target.value)}
+                    placeholder="Danh mục Sản phẩm / Tài liệu"
+                  />
+                </div>
+              </div>
+              <div>
+                <Label className="text-xs">Nội dung JSON danh sách sản phẩm / tài liệu</Label>
+                <textarea
+                  rows={5}
+                  value={erpRawJson}
+                  onChange={(e) => setErpRawJson(e.target.value)}
+                  placeholder='Dán JSON dạng {"data": [...]} hoặc [...] từ ERP...'
+                  className="mt-1 w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={importingErp || !erpRawJson.trim()}
+                  onClick={async () => {
+                    setImportingErp(true);
+                    setFeedback(null);
+                    try {
+                      const res = await fetch(
+                        `/api/v1/workspaces/${workspaceId}/knowledge/import-erp-json`,
+                        {
+                          method: "POST",
+                          headers: { "Content-Type": "application/json" },
+                          body: JSON.stringify({
+                            rawJson: erpRawJson,
+                            sourceLabel: erpSourceLabel,
+                          }),
+                        },
+                      );
+                      const json = (await res.json().catch(() => null)) as {
+                        data?: {
+                          recordsCount?: number;
+                          documentsUpserted?: number;
+                          createdCount?: number;
+                          updatedCount?: number;
+                          skippedCount?: number;
+                          knowledgeBaseName?: string;
+                        };
+                        error?: ApiErrorPayload;
+                      } | null;
+                      if (!res.ok) {
+                        setFeedback({
+                          type: "error",
+                          text: json?.error?.message ?? "Import JSON ERP thất bại.",
+                        });
+                        return;
+                      }
+                      setFeedback({
+                        type: "success",
+                        text: `Đã xử lý ${json?.data?.recordsCount ?? 0} sản phẩm vào "${json?.data?.knowledgeBaseName ?? "Kho ERP"}" (Thêm mới: ${json?.data?.createdCount ?? 0} • Cập nhật thay thế: ${json?.data?.updatedCount ?? 0} • Giữ nguyên: ${json?.data?.skippedCount ?? 0}).`,
+                      });
+                      setErpRawJson("");
+                      setShowErpImport(false);
+                      router.refresh();
+                    } catch {
+                      setFeedback({
+                        type: "error",
+                        text: "Lỗi kết nối khi import JSON ERP.",
+                      });
+                    } finally {
+                      setImportingErp(false);
+                    }
+                  }}
+                >
+                  {importingErp ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Plus className="h-3.5 w-3.5" />
+                  )}
+                  Nạp vào Kho tri thức
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => setShowErpImport(false)}
+                >
+                  Đóng
+                </Button>
+              </div>
+            </div>
+          )}
 
           {searchHits !== null && (
             <div className="space-y-2">
@@ -526,6 +665,7 @@ export function KnowledgeBasePanel({
                     required
                   />
                   <select
+                    suppressHydrationWarning
                     value={kbCategory}
                     onChange={(e) => setKbCategory(e.target.value)}
                     className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
@@ -557,6 +697,7 @@ export function KnowledgeBasePanel({
               <div className="space-y-1">
                 <button
                   type="button"
+                  suppressHydrationWarning
                   onClick={() => setSelectedKbFilter("ALL")}
                   className={`flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
                     selectedKbFilter === "ALL"
@@ -572,6 +713,7 @@ export function KnowledgeBasePanel({
                   <button
                     key={kb.id}
                     type="button"
+                    suppressHydrationWarning
                     onClick={() => setSelectedKbFilter(kb.id)}
                     className={`flex w-full cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-left text-xs transition-colors ${
                       selectedKbFilter === kb.id
@@ -679,6 +821,7 @@ export function KnowledgeBasePanel({
                     <div className="space-y-1">
                       <Label>Kho tri thức</Label>
                       <select
+                        suppressHydrationWarning
                         value={docKbId}
                         onChange={(e) => setDocKbId(e.target.value)}
                         className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
@@ -694,6 +837,7 @@ export function KnowledgeBasePanel({
                     <div className="space-y-1">
                       <Label>Loại tài liệu</Label>
                       <select
+                        suppressHydrationWarning
                         value={docSourceType}
                         onChange={(e) => setDocSourceType(e.target.value)}
                         className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"

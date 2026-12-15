@@ -203,7 +203,7 @@ const MAX_OUTBOUND_RESPONSE_BYTES = 64 * 1024; // 64 KB cap against OOM
 export async function safeHttpsRequest(
   rawUrl: string,
   options: {
-    method: "GET" | "POST";
+    method: "GET" | "POST" | "PATCH";
     headers?: Record<string, string>;
     body?: string;
     timeoutMs?: number;
@@ -237,7 +237,16 @@ export async function safeHttpsRequest(
         method: options.method,
         headers: options.headers,
         servername: net.isIP(hostname) ? undefined : hostname,
-        lookup: (_host, _opts, callback) => {
+        lookup: (_host, opts, callback) => {
+          if (typeof opts === "object" && opts !== null && opts.all) {
+            (
+              callback as unknown as (
+                err: NodeJS.ErrnoException | null,
+                addresses: Array<{ address: string; family: number }>,
+              ) => void
+            )(null, [{ address: resolved.address, family: resolved.family }]);
+            return;
+          }
           callback(null, resolved.address, resolved.family);
         },
       },

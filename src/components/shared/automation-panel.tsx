@@ -27,6 +27,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { formatDateTime } from "@/lib/utils";
+import { LiveMissionControl } from "./live-mission-control";
 
 export interface WorkflowDefinitionRow {
   id: string;
@@ -102,6 +103,7 @@ interface AutomationPanelProps {
   timezone: string;
   appUrl: string;
   canWrite: boolean;
+  canRunAutoPilot?: boolean;
   workflows: WorkflowDefinitionRow[];
   runs: WorkflowRunRow[];
   deliveries: WebhookDeliveryRow[];
@@ -118,6 +120,7 @@ export function AutomationPanel({
   timezone,
   appUrl,
   canWrite,
+  canRunAutoPilot = false,
   workflows: initialWorkflows,
   runs: initialRuns,
   deliveries: initialDeliveries,
@@ -352,6 +355,61 @@ export function AutomationPanel({
   const webhookEndpoint = `${appUrl.replace(/\/$/, "")}/api/v1/workspaces/${workspaceId}/webhooks/n8n`;
   const selectedRun = runs.find((r) => r.id === selectedRunId) ?? runs[0] ?? null;
 
+  // 1-Click Auto-Pilot Daily Cycle state
+  const [apTopic, setApTopic] = React.useState("");
+  const [apChannel, setApChannel] = React.useState<"facebook" | "tiktok" | "website">("facebook");
+  const [apRunning, setApRunning] = React.useState(false);
+  const [apResult, setApResult] = React.useState<{
+    workflowRunId: string;
+    status: string;
+    brandName: string;
+    steps: Array<{ step: string; status: string; message: string }>;
+    artifacts: {
+      ideasCreated: number;
+      contentId: string | null;
+      contentReviewScore: number | null;
+      contentReviewVerdict: string | null;
+      experimentsCreated: number;
+    };
+  } | null>(null);
+
+  async function handleRunAutoPilot() {
+    setApRunning(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch(
+        `/api/v1/workspaces/${workspaceId}/automation/daily-cycle`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            focusTopic: apTopic.trim() || undefined,
+            channel: apChannel,
+            desiredIdeasCount: 5,
+            refreshWebsiteUrl: true,
+            generateGrowthReport: true,
+          }),
+        },
+      );
+      const json = await res.json();
+      if (!res.ok || !json.success) {
+        throw new Error(
+          json.error?.message ?? "Không thể chạy Chu kỳ Tự động (Auto-Pilot).",
+        );
+      }
+      setApResult(json.data);
+      setSuccess(
+        `Auto-Pilot hoàn tất cho ${json.data.brandName}: tạo ${json.data.artifacts.ideasCreated} ý tưởng, 1 bài viết (Quality Gate ${json.data.artifacts.contentReviewScore ?? "—"}/100) và báo cáo tăng trưởng!`,
+      );
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Lỗi chạy Auto-Pilot.");
+    } finally {
+      setApRunning(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -377,6 +435,111 @@ export function AutomationPanel({
           </Button>
         )}
       </div>
+
+      {/* Live Mission Control — Real-time 6-Step Auto-Pilot Progress */}
+      <LiveMissionControl
+        workspaceId={workspaceId}
+        forceFastPoll={apRunning}
+      />
+
+      {/* 1-Click Auto-Pilot Daily Cycle Runner */}
+      {canRunAutoPilot && (
+        <Card className="border-primary/40 bg-primary/[0.03]">
+          <CardHeader>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-primary" />
+                <CardTitle>
+                  Auto-Pilot 1 chạm — Lên kế hoạch &amp; Sản xuất hàng ngày
+                </CardTitle>
+              </div>
+              <Badge variant="success">Phase 8 Auto-Pilot</Badge>
+            </div>
+            <CardDescription>
+              Tự động đọc lại Website trong Hồ sơ doanh nghiệp &rarr; Nghiên cứu
+              thị trường &rarr; Sinh 5 ý tưởng lọc trùng &rarr; Viết bài + Chấm
+              điểm Quality Gate 100đ (chờ bạn duyệt tại Content Studio) &rarr;
+              Lập báo cáo Tăng trưởng.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="grid gap-3 md:grid-cols-3">
+              <input
+                type="text"
+                suppressHydrationWarning
+                value={apTopic}
+                onChange={(e) => setApTopic(e.target.value)}
+                placeholder="Trọng tâm hôm nay (để trống = AI tự lấy từ Hồ sơ Doanh nghiệp)"
+                className="h-9 rounded-lg border border-input bg-background px-3 text-sm md:col-span-2"
+              />
+              <select
+                suppressHydrationWarning
+                value={apChannel}
+                onChange={(e) =>
+                  setApChannel(
+                    e.target.value as "facebook" | "tiktok" | "website",
+                  )
+                }
+                className="h-9 rounded-lg border border-input bg-background px-3 text-sm"
+              >
+                <option value="facebook">📘 Sản xuất: Bài đăng Facebook Fanpage (Bài đọc, không phân cảnh)</option>
+                <option value="tiktok">🎬 Sản xuất: Video ngắn TikTok / Reels (+ Tự dựng .MP4 9:16)</option>
+                <option value="website">🌐 Sản xuất: Bài chuẩn SEO Website / Blog (H1/H2/H3)</option>
+              </select>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                onClick={handleRunAutoPilot}
+                disabled={apRunning}
+              >
+                {apRunning ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Play className="h-4 w-4" />
+                )}
+                {apRunning
+                  ? "Đội ngũ AI đang chạy toàn bộ chu kỳ..."
+                  : "Chạy Auto-Pilot hôm nay (1 chạm)"}
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                Hoặc gọi <code>POST /api/v1/workspaces/{workspaceId}/automation/daily-cycle</code> định kỳ từ n8n mỗi sáng.
+              </span>
+            </div>
+
+            {apResult && (
+              <div className="space-y-2 rounded-lg border border-border bg-card p-3.5 text-xs">
+                <p className="font-semibold text-foreground">
+                  Kết quả chu kỳ Auto-Pilot (#{apResult.workflowRunId.slice(0, 8)}):
+                </p>
+                <ul className="space-y-1.5">
+                  {apResult.steps.map((s) => (
+                    <li
+                      key={s.step}
+                      className="flex items-start justify-between gap-2 rounded border border-border/60 px-2.5 py-1.5"
+                    >
+                      <span>
+                        <strong>{s.step}:</strong> {s.message}
+                      </span>
+                      <Badge
+                        variant={
+                          s.status === "completed"
+                            ? "success"
+                            : s.status === "failed"
+                              ? "destructive"
+                              : "secondary"
+                        }
+                      >
+                        {s.status}
+                      </Badge>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+      )}
 
       {/* KPI Row */}
       <div className="grid gap-4 sm:grid-cols-3">

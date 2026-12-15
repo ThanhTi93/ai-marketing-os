@@ -10,12 +10,13 @@ export const AGENT_SCHEMA_KEYS = [
   "crm_guidance_v1",
   "content_critique_v1",
   "analytics_report_v1",
+  "visual_brief_v1",
 ] as const;
 
 export type AgentSchemaKey = (typeof AGENT_SCHEMA_KEYS)[number];
 
 export const generalMarketingInputSchema = z.object({
-  prompt: z.string().trim().min(3, "Yêu cầu phải có ít nhất 3 ký tự.").max(8000),
+  prompt: z.string().trim().min(3, "Yêu cầu phải có ít nhất 3 ký tự.").max(20000),
   context: z.string().trim().max(12000).optional(),
   language: z.enum(["vi", "en"]).default("vi"),
 });
@@ -34,11 +35,30 @@ export const generalMarketingOutputSchema = z.object({
     )
     .min(1)
     .max(10),
+  delegatedSpecialists: z
+    .array(
+      z.object({
+        slug: z.string().min(1).max(60),
+        taskPrompt: z.string().min(1).max(1200),
+        reason: z.string().max(400).nullish(),
+      }),
+    )
+    .max(6)
+    .nullish(),
+  visualSpec: z
+    .object({
+      aspectRatio: z.string().max(20).nullish(),
+      colorPaletteHex: z.array(z.string().max(20)).max(6).nullish(),
+      onImageText: z.string().max(140).nullish(),
+      imageGenPromptEn: z.string().max(1200).nullish(),
+      negativePrompt: z.string().max(400).nullish(),
+    })
+    .nullish(),
   confidence: z.number().min(0).max(1),
 });
 
 export const researchReportInputSchema = z.object({
-  prompt: z.string().trim().min(3).max(8000),
+  prompt: z.string().trim().min(3).max(20000),
   context: z.string().trim().max(12000).optional(),
   marketSegment: z.string().trim().max(300).optional(),
 });
@@ -68,7 +88,7 @@ export const researchReportOutputSchema = z.object({
 });
 
 export const ideaBatchInputSchema = z.object({
-  prompt: z.string().trim().min(3).max(8000),
+  prompt: z.string().trim().min(3).max(20000),
   context: z.string().trim().max(12000).optional(),
   desiredCount: z.number().int().min(1).max(20).default(10),
 });
@@ -94,7 +114,7 @@ export const ideaBatchOutputSchema = z.object({
 });
 
 export const contentDraftInputSchema = z.object({
-  prompt: z.string().trim().min(3).max(8000),
+  prompt: z.string().trim().min(3).max(20000),
   context: z.string().trim().max(12000).optional(),
   channel: z
     .enum(["facebook", "tiktok", "website", "landing_page"])
@@ -111,10 +131,29 @@ export const contentDraftOutputSchema = z.object({
   cta: z.string().min(1).max(500),
   hashtags: z.array(z.string()).max(20).default([]),
   assumptions: z.array(z.string()).max(10).default([]),
+  metaTitle: z.string().max(180).nullish(),
+  metaDescription: z.string().max(350).nullish(),
+  focusKeyword: z.string().max(150).nullish(),
+  slug: z.string().max(220).nullish(),
+  targetCollection: z.string().max(60).nullish(),
+  cmsAction: z.enum(["create", "update"]).nullish(),
+  cmsPatch: z.record(z.string(), z.unknown()).nullish(),
+  firstCommentCta: z.string().max(600).nullish(),
+  recommendedPostTime: z.string().max(80).nullish(),
+  abVariants: z
+    .array(
+      z.object({
+        label: z.string().max(40),
+        hook: z.string().max(400),
+        cta: z.string().max(300).nullish(),
+      }),
+    )
+    .max(3)
+    .nullish(),
 });
 
 export const seoBriefInputSchema = z.object({
-  prompt: z.string().trim().min(3).max(8000),
+  prompt: z.string().trim().min(3).max(20000),
   context: z.string().trim().max(12000).optional(),
   seedKeyword: z.string().trim().max(200).optional(),
 });
@@ -136,10 +175,14 @@ export const seoBriefOutputSchema = z.object({
   headingStructure: z.array(z.string().min(1)).min(2).max(25),
   internalLinkSuggestions: z.array(z.string()).max(10).default([]),
   technicalRecommendations: z.array(z.string()).max(10).default([]),
+  schemaMarkupType: z.string().max(80).nullish(),
+  eeatRequirements: z.array(z.string()).max(8).nullish(),
+  faqQuestions: z.array(z.string()).max(8).nullish(),
+  cannibalizationCheck: z.string().max(400).nullish(),
 });
 
 export const videoScriptInputSchema = z.object({
-  prompt: z.string().trim().min(3).max(8000),
+  prompt: z.string().trim().min(3).max(20000),
   context: z.string().trim().max(12000).optional(),
   durationSeconds: z.number().int().min(10).max(300).default(45),
 });
@@ -164,10 +207,13 @@ export const videoScriptOutputSchema = z.object({
   caption: z.string().min(1),
   hashtags: z.array(z.string()).max(20),
   cta: z.string().min(1),
+  audioDirection: z.string().max(400).nullish(),
+  retentionHooks: z.array(z.string()).max(6).nullish(),
+  pinnedCommentCta: z.string().max(400).nullish(),
 });
 
 export const crmGuidanceInputSchema = z.object({
-  prompt: z.string().trim().min(3).max(8000),
+  prompt: z.string().trim().min(3).max(20000),
   context: z.string().trim().max(12000).optional(),
   customerMessage: z.string().trim().max(4000).optional(),
 });
@@ -181,11 +227,15 @@ export const crmGuidanceOutputSchema = z.object({
   objectionHandlers: z.array(z.string()).max(8).default([]),
   nextSteps: z.array(z.string().min(1)).min(1).max(8),
   requiresHumanHandoff: z.boolean(),
-  handoffReason: z.string().optional(),
+  handoffReason: z.string().nullish(),
+  sentiment: z.enum(["positive", "neutral", "frustrated", "churn_risk"]).nullish(),
+  ticketPriority: z.enum(["P1", "P2", "P3", "P4"]).nullish(),
+  slaTarget: z.string().max(80).nullish(),
+  bantSummary: z.string().max(400).nullish(),
 });
 
 export const contentCritiqueInputSchema = z.object({
-  prompt: z.string().trim().min(3).max(8000),
+  prompt: z.string().trim().min(3).max(20000),
   context: z.string().trim().max(12000).optional(),
   draftContent: z.string().trim().max(20000).optional(),
 });
@@ -226,7 +276,7 @@ export const contentCritiqueOutputSchema = z
   });
 
 export const analyticsReportInputSchema = z.object({
-  prompt: z.string().trim().min(3).max(8000),
+  prompt: z.string().trim().min(3).max(20000),
   context: z.string().trim().max(12000).optional(),
   period: z.enum(["daily", "weekly", "monthly"]).default("daily"),
 });
@@ -242,11 +292,48 @@ export const analyticsReportOutputSchema = z.object({
         hypothesis: z.string().min(1),
         metricToTrack: z.string().min(1),
         nextAction: z.string().min(1),
+        iceScore: z.number().int().min(1).max(30).nullish(),
+        ownerAgentSlug: z.string().max(60).nullish(),
       }),
     )
     .max(8)
     .default([]),
+  dataGaps: z.array(z.string()).max(8).nullish(),
   nextCyclePriorities: z.array(z.string().min(1)).min(1).max(8),
+});
+
+export const visualBriefInputSchema = z.object({
+  prompt: z.string().trim().min(3).max(20000),
+  context: z.string().trim().max(12000).optional(),
+  language: z.enum(["vi", "en"]).default("vi"),
+  aspectRatio: z.string().trim().max(20).optional(),
+  channel: z.string().trim().max(40).optional(),
+});
+
+export const visualBriefOutputSchema = z.object({
+  decisionSummary: z.string().min(1).max(1000),
+  summary: z.string().min(1).max(4000),
+  keyPoints: z.array(z.string().min(1)).min(1).max(12),
+  visualSpec: z.object({
+    aspectRatio: z.string().min(2).max(20),
+    colorPaletteHex: z.array(z.string().min(4).max(20)).min(2).max(6),
+    layoutComposition: z.string().min(5).max(600),
+    focalPoint: z.string().min(3).max(400),
+    onImageText: z.string().max(140).default(""),
+    imageGenPromptEn: z.string().min(20).max(1500),
+    negativePrompt: z.string().max(400).default("text, watermark, blurry, distorted anatomy, low quality"),
+  }),
+  recommendedActions: z
+    .array(
+      z.object({
+        priority: z.enum(["high", "medium", "low"]),
+        action: z.string().min(1),
+        expectedOutcome: z.string().min(1),
+      }),
+    )
+    .min(1)
+    .max(8),
+  confidence: z.number().min(0).max(1),
 });
 
 export interface AgentSchemaBundle {
@@ -271,6 +358,9 @@ export const AGENT_SCHEMA_REGISTRY: Record<AgentSchemaKey, AgentSchemaBundle> = 
       keyPoints: ["string"],
       recommendedActions: [
         { priority: "high | medium | low", action: "string", expectedOutcome: "string" },
+      ],
+      delegatedSpecialists: [
+        { slug: "string", taskPrompt: "string", reason: "string" },
       ],
       confidence: 0.85,
     }),
@@ -328,6 +418,15 @@ export const AGENT_SCHEMA_REGISTRY: Record<AgentSchemaKey, AgentSchemaBundle> = 
       cta: "string",
       hashtags: ["#tag"],
       assumptions: ["string"],
+      metaTitle: "string (tùy chọn cho kênh website, 50-65 ký tự)",
+      metaDescription: "string (tùy chọn cho kênh website, 130-160 ký tự)",
+      focusKeyword: "string (tùy chọn cho kênh website)",
+      slug: "string (tùy chọn cho kênh website, không dấu nối bằng -)",
+      targetCollection: "string (tùy chọn nếu đề xuất thêm/cập nhật bảng CMS công khai như courses, products, banners...)",
+      cmsAction: "create | update (tùy chọn cho bảng CMS)",
+      cmsPatch: {
+        "...": "object JSON chứa đúng các cột của bảng đích khi tạo/sửa bảng dữ liệu CMS (bỏ qua nếu là bài blog thường)",
+      },
     }),
   },
   seo_brief_v1: {
@@ -425,6 +524,31 @@ export const AGENT_SCHEMA_REGISTRY: Record<AgentSchemaKey, AgentSchemaBundle> = 
         { hypothesis: "string", metricToTrack: "string", nextAction: "string" },
       ],
       nextCyclePriorities: ["string"],
+    }),
+  },
+  visual_brief_v1: {
+    key: "visual_brief_v1",
+    label: "Thiết kế Hình ảnh, Bố cục & Prompt AI (v1)",
+    description: "Bắt buộc trả đủ bảng màu HEX, bố cục, điểm nhấn, chữ trên ảnh và Prompt tiếng Anh chuẩn tạo ảnh.",
+    inputSchema: visualBriefInputSchema,
+    outputSchema: visualBriefOutputSchema,
+    outputJsonContract: JSON.stringify({
+      decisionSummary: "string",
+      summary: "string",
+      keyPoints: ["string"],
+      visualSpec: {
+        aspectRatio: "16:9 | 1:1 | 4:5 | 9:16 | 2:3",
+        colorPaletteHex: ["#0F172A", "#38BDF8", "#F59E0B"],
+        layoutComposition: "Mô tả bố cục 1/3, khoảng thở, vị trí chữ safe-zone",
+        focalPoint: "Điểm nhấn thị giác trung tâm",
+        onImageText: "Tối đa 5-7 từ hoặc chuỗi rỗng nếu ảnh thuần",
+        imageGenPromptEn: "Detailed photorealistic English prompt for Gemini/Imagen (no text, no watermark)",
+        negativePrompt: "text, letters, watermark, blurry, low quality",
+      },
+      recommendedActions: [
+        { priority: "high | medium | low", action: "string", expectedOutcome: "string" },
+      ],
+      confidence: 0.9,
     }),
   },
 };

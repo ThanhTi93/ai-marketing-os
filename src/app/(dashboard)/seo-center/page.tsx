@@ -10,6 +10,7 @@ import {
 } from "@/components/ui/card";
 import { hasPermission } from "@/config/permissions";
 import { getDashboardContext } from "@/core/security/guard";
+import { AgentRepository } from "@/modules/agents/repository";
 import { createMarketingService } from "@/modules/marketing/service";
 
 export const dynamic = "force-dynamic";
@@ -37,10 +38,75 @@ export default async function SeoCenterPage() {
   }
 
   const service = createMarketingService();
-  const [keywords, briefs] = await Promise.all([
+  const agentRepo = new AgentRepository();
+  const [keywords, briefs, seoSpecialist, providers] = await Promise.all([
     service.listSeoKeywords(ws.id),
     service.listSeoBriefs(ws.id),
+    agentRepo.findAgentBySlug(ws.id, "seo-specialist"),
+    agentRepo.listProviders(ws.id),
   ]);
+
+  const activeProviders = providers.filter(
+    (p) => p.status === "active" && p.hasApiKey,
+  );
+  const aiModelOptions: Array<{
+    value: string;
+    label: string;
+    provider: string;
+    model: string;
+  }> = [];
+  const seenOption = new Set<string>();
+  const pushOption = (provider: string, model: string, label: string) => {
+    const key = `${provider}::${model}`;
+    if (!provider || !model || seenOption.has(key)) return;
+    seenOption.add(key);
+    aiModelOptions.push({ value: key, label, provider, model });
+  };
+
+  if (seoSpecialist?.modelProvider && seoSpecialist?.modelName) {
+    pushOption(
+      seoSpecialist.modelProvider,
+      seoSpecialist.modelName,
+      `${seoSpecialist.modelProvider} / ${seoSpecialist.modelName} (AI SEO Specialist)`,
+    );
+  }
+
+  const hasGemini = activeProviders.some((p) => p.provider === "gemini");
+  if (hasGemini) {
+    pushOption(
+      "gemini",
+      "gemini-2.5-flash",
+      "Gemini · gemini-2.5-flash (Google Search Live)",
+    );
+    pushOption(
+      "gemini",
+      "gemini-2.5-pro",
+      "Gemini · gemini-2.5-pro (Chuyên sâu + Search Live)",
+    );
+    pushOption(
+      "gemini",
+      "gemini-2.0-flash",
+      "Gemini · gemini-2.0-flash (Dự phòng + Search Live)",
+    );
+    pushOption(
+      "gemini",
+      "gemini-2.5-flash-lite",
+      "Gemini · gemini-2.5-flash-lite (Nhanh / Tiết kiệm lượt)",
+    );
+  }
+
+  for (const p of activeProviders) {
+    if (!p.defaultModel) continue;
+    pushOption(
+      p.provider,
+      p.defaultModel,
+      `${p.displayName || p.provider} · ${p.defaultModel}`,
+    );
+  }
+
+  const defaultSeoAgentModel = seoSpecialist
+    ? `${seoSpecialist.modelProvider}/${seoSpecialist.modelName}`
+    : "gemini/gemini-2.5-flash";
 
   const canWrite = hasPermission(ws.permissions, "content:write");
   const canRunAi = canWrite && hasPermission(ws.permissions, "agents:execute");
@@ -54,6 +120,8 @@ export default async function SeoCenterPage() {
       canRunAi={canRunAi}
       keywords={keywords}
       briefs={briefs}
+      aiModelOptions={aiModelOptions}
+      defaultSeoAgentModel={defaultSeoAgentModel}
     />
   );
 }

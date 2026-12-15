@@ -6,6 +6,7 @@ import {
   type AIGenerateResponse,
   type AIModelProvider,
   type AIToolCall,
+  type AIToolRoundHistory,
 } from "../types";
 
 export class OpenAIProvider implements AIModelProvider {
@@ -23,16 +24,21 @@ export class OpenAIProvider implements AIModelProvider {
       { role: "user", content: request.userPrompt },
     ];
 
-    if (
-      request.priorToolCalls &&
-      request.priorToolCalls.length > 0 &&
-      request.toolResults &&
-      request.toolResults.length > 0
-    ) {
+    const rounds: AIToolRoundHistory[] =
+      request.toolHistory && request.toolHistory.length > 0
+        ? request.toolHistory
+        : request.priorToolCalls &&
+            request.priorToolCalls.length > 0 &&
+            request.toolResults &&
+            request.toolResults.length > 0
+          ? [{ calls: request.priorToolCalls, results: request.toolResults }]
+          : [];
+
+    for (const round of rounds) {
       messages.push({
         role: "assistant",
         content: null,
-        tool_calls: request.priorToolCalls.map((tc) => ({
+        tool_calls: round.calls.map((tc) => ({
           id: tc.id,
           type: "function",
           function: {
@@ -41,7 +47,7 @@ export class OpenAIProvider implements AIModelProvider {
           },
         })),
       });
-      for (const tr of request.toolResults) {
+      for (const tr of round.results) {
         messages.push({
           role: "tool",
           tool_call_id: tr.callId,
@@ -50,11 +56,20 @@ export class OpenAIProvider implements AIModelProvider {
       }
     }
 
+    const isModernOrReasoningModel = /^(gpt-5|o1|o3|o4)/i.test(
+      request.modelName.trim(),
+    );
+    const isReasoningOnlyModel = /^(o1|o3|o4)/i.test(request.modelName.trim());
+
     const body: Record<string, unknown> = {
       model: request.modelName,
       messages,
-      temperature: request.temperature ?? 0.4,
-      max_tokens: request.maxOutputTokens ?? 2048,
+      ...(isReasoningOnlyModel
+        ? {}
+        : { temperature: request.temperature ?? 0.4 }),
+      ...(isModernOrReasoningModel
+        ? { max_completion_tokens: request.maxOutputTokens ?? 2048 }
+        : { max_tokens: request.maxOutputTokens ?? 2048 }),
     };
 
     if (request.topP !== undefined) {

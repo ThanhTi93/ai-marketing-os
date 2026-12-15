@@ -26,6 +26,7 @@ export interface QualityGateInput {
   cta: string;
   hashtags: readonly string[];
   seoMeta?: ContentSeoMeta;
+  brandWebsiteUrl?: string | null;
   forbiddenVocabulary?: readonly string[];
   passThreshold?: number;
   aiCritique?: {
@@ -81,6 +82,25 @@ function clamp(value: number, min: number, max: number): number {
 function normalizeForPolicyCheck(text: string): string {
   return normalizeVietnameseText(text).replace(/\s+/g, " ").trim();
 }
+
+function extractDomainHost(rawUrl?: string | null): string | null {
+  if (!rawUrl || !rawUrl.trim()) return null;
+  try {
+    return new URL(rawUrl.trim()).hostname.replace(/^www\./i, "").toLowerCase();
+  } catch {
+    return rawUrl
+      .trim()
+      .replace(/^https?:\/\//i, "")
+      .replace(/^www\./i, "")
+      .split("/")[0]
+      ?.toLowerCase() || null;
+  }
+}
+
+const VIDEO_SCRIPT_LEAK_PATTERN =
+  /(?:\[?\s*cảnh\s*1\b|script_only|góc quay\s*:|text màn hình\s*:)/i;
+const CONTACT_PHONE_OR_ADDRESS_PATTERN =
+  /(?:0\d{2,3}[\s.-]?\d{3}[\s.-]?\d{3,4}|\+84[\s.-]?\d{8,10}|hotline|zalo|địa chỉ\s*:|trụ sở\s*:|chi nhánh\s*:)/i;
 
 /**
  * Deterministic + AI-assisted 100-Point Content Evaluation Engine (Section 13).
@@ -172,34 +192,209 @@ export function evaluateContentQualityGate(
     strengths.push("Có lời kêu gọi hành động (CTA) hướng tới chuyển đổi.");
   }
 
-  // 4. Platform / SEO Optimization check
-  if (input.channel === "website") {
-    const metaTitleLen = input.seoMeta?.metaTitle?.trim().length ?? 0;
-    const metaDescLen = input.seoMeta?.metaDescription?.trim().length ?? 0;
-    if (metaTitleLen > 75 || metaDescLen > 175) {
-      seoPlatformOpt -= 4;
+  // 4. Channel-Specific Structural & Platform Optimization Checks (Website SEO / Facebook Page / TikTok 9:16)
+  const brandHost = extractDomainHost(input.brandWebsiteUrl);
+  const bodyAndCta = `${input.body}\n${input.cta}`;
+
+  const cmsTargetCol =
+    input.seoMeta?.cmsUpdateTarget?.collection?.trim().toLowerCase() ?? "";
+  const isStructuredCmsRecord = Boolean(
+    cmsTargetCol && !["blog_posts", "posts", "news"].includes(cmsTargetCol),
+  );
+
+  if (input.channel === "website" || input.channel === "landing_page") {
+    if (isStructuredCmsRecord) {
+      let recordObj: Record<string, unknown> | null =
+        input.seoMeta?.cmsUpdateTarget?.proposedData &&
+        typeof input.seoMeta.cmsUpdateTarget.proposedData === "object"
+          ? input.seoMeta.cmsUpdateTarget.proposedData
+          : null;
+      try {
+        const parsed = JSON.parse(input.body) as Record<string, unknown>;
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          recordObj = { ...(recordObj ?? {}), ...parsed };
+        }
+      } catch {
+        // fallback if body is plain text summary alongside proposedData
+      }
+      if (recordObj && Object.keys(recordObj).length >= 2) {
+        strengths.push(
+          `Bản ghi JSON hợp lệ cho bảng Website '${cmsTargetCol}' (${Object.keys(recordObj).length} trường dữ liệu).`,
+        );
+        // Check for fake/placeholder image URLs & broken foreign keys
+        for (const [k, v] of Object.entries(recordObj)) {
+          if (
+            /^(imgUrl|img_url|thumbnail_url|banner|image_url)$/i.test(k) &&
+            typeof v === "string" &&
+            /(?:_sample\.|example\.com|placeholder|dummy|your-domain)/i.test(v)
+          ) {
+            seoPlatformOpt -= 3;
+            issues.push({
+              severity: "medium",
+              category: "seo_platform_opt",
+              description: `Trường ảnh '${k}' đang chứa đường dẫn mẫu giả lập ("${v.slice(0, 80)}").`,
+              evidence: `Phát hiện URL mẫu không tồn tại trong trường ${k}.`,
+              suggestion:
+                "Xóa link ảnh mẫu (đặt null) và tải ảnh thật lên trong tab Phê duyệt & Lên lịch.",
+            });
+          }
+          const isFkColumn =
+            /^id[A-Z][A-Za-z0-9]*$/.test(k) ||
+            /^id_[a-z0-9_]+$/i.test(k) ||
+            /^[a-z0-9_]+_id$/i.test(k);
+          if (
+            isFkColumn &&
+            (v === 0 ||
+              v === "0" ||
+              (typeof v === "string" && /^<.*>$|^placeholder$/i.test(v.trim())))
+          ) {
+            factualAccuracy -= 4;
+            issues.push({
+              severity: "high",
+              category: "factual_accuracy",
+              description: `Cột khóa ngoại '${k}' đang mang giá trị không hợp lệ (${JSON.stringify(v)}).`,
+              evidence: `Khóa ngoại ${k} phải khớp ID thật từ bảng tham chiếu hoặc để null.`,
+              suggestion: `Tra đúng ID thật cho cột '${k}' hoặc đặt null nếu chưa có bản ghi cha.`,
+            });
+          }
+        }
+      }
+    } else {
+      if (VIDEO_SCRIPT_LEAK_PATTERN.test(input.body)) {
+        seoPlatformOpt -= 8;
+        issues.push({
+          severity: "high",
+          category: "seo_platform_opt",
+          description:
+            "Bài viết Website SEO bị lẫn định dạng kịch bản phân cảnh video (Cảnh 1 / Góc quay).",
+          evidence: "Phát hiện cấu trúc kịch bản video trong nội dung Website.",
+          suggestion:
+            "Viết lại hoàn toàn dưới dạng bài viết Website/Blog chuẩn SEO với H1/H2/H3, đoạn văn chuyên sâu và CTA đăng ký.",
+        });
+      }
+
+      const metaTitleLen = input.seoMeta?.metaTitle?.trim().length ?? 0;
+      const metaDescLen = input.seoMeta?.metaDescription?.trim().length ?? 0;
+      if (metaTitleLen > 75 || metaDescLen > 175) {
+        seoPlatformOpt -= 4;
+        issues.push({
+          severity: "medium",
+          category: "seo_platform_opt",
+          description:
+            "Meta Title hoặc Meta Description vượt độ dài khuyến nghị SEO.",
+          evidence: `metaTitle=${metaTitleLen}, metaDescription=${metaDescLen}`,
+          suggestion:
+            "Giữ Meta Title <= 65 ký tự và Meta Description <= 160 ký tự.",
+        });
+      }
+
+      const hasHeadings =
+        /(?:^|\n)\s*(?:#{2,3}\s+|\d+\.\s+[A-ZÀ-Ỹ])/m.test(input.body) ||
+        /<h[23]\b/i.test(input.body);
+      if (wordCount > 80 && !hasHeadings) {
+        seoPlatformOpt -= 4;
+        issues.push({
+          severity: "medium",
+          category: "seo_platform_opt",
+          description:
+            "Bài Website SEO thiếu cấu trúc tiêu đề mục (H2/H3 hoặc mục đánh số) giúp Google & người đọc dễ quét.",
+          evidence: `wordCount=${wordCount}, headings=0`,
+          suggestion:
+            "Chia bài thành các mục H2/H3 rõ ràng (Mở bài -> Giải pháp chi tiết -> Bảng so sánh -> FAQ -> CTA).",
+        });
+      }
+
+      if (/<h1\b/i.test(input.body)) {
+        seoPlatformOpt -= 4;
+        issues.push({
+          severity: "medium",
+          category: "seo_platform_opt",
+          description:
+            "Thân bài Website chứa thẻ <h1> trùng lặp với tiêu đề chính của trang (lỗi SEO 2 thẻ H1).",
+          evidence: "Phát hiện thẻ <h1> bên trong body HTML.",
+          suggestion:
+            "Xóa thẻ <h1> trong body và chỉ sử dụng <h2>, <h3> cho các tiêu đề mục.",
+        });
+      }
+    }
+  } else if (input.channel === "facebook") {
+    if (VIDEO_SCRIPT_LEAK_PATTERN.test(input.body)) {
+      seoPlatformOpt -= 8;
+      issues.push({
+        severity: "high",
+        category: "seo_platform_opt",
+        description:
+          "Bài đăng Facebook Fanpage bị lẫn định dạng kịch bản phân cảnh video (Cảnh 1 / Góc quay).",
+        evidence: "Phát hiện cấu trúc kịch bản video trong bài Facebook Feed.",
+        suggestion:
+          "Viết lại thành bài đọc Facebook chuẩn di động (2 dòng đầu là Hook mạnh trước nút Xem thêm, đoạn ngắn 2-3 dòng, CTA inbox/bình luận).",
+      });
+    }
+
+    if (wordCount > 110 && !input.body.includes("\n")) {
+      seoPlatformOpt -= 3;
       issues.push({
         severity: "medium",
         category: "seo_platform_opt",
         description:
-          "Meta Title hoặc Meta Description vượt độ dài khuyến nghị SEO.",
-        evidence: `metaTitle=${metaTitleLen}, metaDescription=${metaDescLen}`,
+          "Bài Facebook viết thành 1 khối dài không xuống dòng, khó đọc trên màn hình điện thoại.",
+        evidence: `wordCount=${wordCount}, lineBreaks=0`,
         suggestion:
-          "Giữ Meta Title <= 65 ký tự và Meta Description <= 160 ký tự.",
+          "Ngắt thành các đoạn ngắn 2–3 dòng kèm gạch đầu dòng để tối ưu trải nghiệm đọc trên mobile.",
       });
     }
-  } else if (
-    (input.channel === "facebook" || input.channel === "tiktok") &&
-    input.hashtags.length > 10
-  ) {
-    seoPlatformOpt -= 5;
-    issues.push({
-      severity: "medium",
-      category: "seo_platform_opt",
-      description: "Quá nhiều hashtag có thể giảm phân phối tự nhiên.",
-      evidence: `hashtags.length = ${input.hashtags.length}`,
-      suggestion: "Giữ 3–5 hashtag trọng tâm liên quan trực tiếp đến chủ đề.",
-    });
+
+    if (brandHost) {
+      const hasWebsiteRef = bodyAndCta.toLowerCase().includes(brandHost);
+      const hasPhoneOrAddr = CONTACT_PHONE_OR_ADDRESS_PATTERN.test(bodyAndCta);
+      if (!hasWebsiteRef && !hasPhoneOrAddr) {
+        conversionPotential -= 6;
+        issues.push({
+          severity: "high",
+          category: "conversion_potential",
+          description: `Bài Facebook thiếu khối Thông tin liên hệ cuối bài (Website ${brandHost}, Hotline/Zalo hoặc Địa chỉ doanh nghiệp).`,
+          evidence: `missing brand website (${brandHost}) and contact footer`,
+          suggestion: `Bổ sung khối Thông tin liên hệ chuẩn cuối bài gồm Website (${brandHost}), Hotline/Zalo và Địa chỉ trích chính xác từ Hồ sơ doanh nghiệp / các bài đăng cũ trên Fanpage.`,
+        });
+      } else {
+        strengths.push("Có thông tin liên hệ / Website doanh nghiệp rõ ràng cuối bài.");
+      }
+    }
+
+    if (input.hashtags.length > 10) {
+      seoPlatformOpt -= 5;
+      issues.push({
+        severity: "medium",
+        category: "seo_platform_opt",
+        description: "Quá nhiều hashtag có thể giảm phân phối tự nhiên trên Facebook.",
+        evidence: `hashtags.length = ${input.hashtags.length}`,
+        suggestion: "Giữ 3–5 hashtag trọng tâm liên quan trực tiếp đến chủ đề.",
+      });
+    }
+  } else if (input.channel === "tiktok") {
+    if (trimmedHook.length > 220) {
+      engagementHook -= 3;
+      issues.push({
+        severity: "medium",
+        category: "engagement_hook",
+        description:
+          "Hook 3 giây đầu của TikTok hơi dài, khó đọc trọn vẹn trong 3 giây đầu tiên.",
+        evidence: `hook.length = ${trimmedHook.length}`,
+        suggestion:
+          "Rút gọn Hook 3 giây đầu xuống khoảng 10–20 từ ngắn gọn, trực diện và dễ đọc thành tiếng.",
+      });
+    }
+
+    if (input.hashtags.length > 10) {
+      seoPlatformOpt -= 5;
+      issues.push({
+        severity: "medium",
+        category: "seo_platform_opt",
+        description: "Quá nhiều hashtag có thể giảm phân phối tự nhiên trên TikTok.",
+        evidence: `hashtags.length = ${input.hashtags.length}`,
+        suggestion: "Giữ 3–5 hashtag trọng tâm liên quan trực tiếp đến chủ đề.",
+      });
+    }
   }
 
   // 5. Hard-Block Platform Policy & Exaggeration Checks (accent/NFD/space resilient)

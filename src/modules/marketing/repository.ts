@@ -163,7 +163,7 @@ export class MarketingRepository {
       .select()
       .from(contentIdeas)
       .where(eq(contentIdeas.workspaceId, workspaceId))
-      .orderBy(desc(contentIdeas.score), desc(contentIdeas.createdAt))
+      .orderBy(desc(contentIdeas.createdAt), desc(contentIdeas.score))
       .limit(80);
   }
 
@@ -228,6 +228,29 @@ export class MarketingRepository {
       )
       .returning();
     return updated ?? null;
+  }
+
+  async deleteIdea(workspaceId: string, ideaId: string) {
+    const [deleted] = await this.db
+      .delete(contentIdeas)
+      .where(
+        and(eq(contentIdeas.workspaceId, workspaceId), eq(contentIdeas.id, ideaId)),
+      )
+      .returning();
+    return deleted ?? null;
+  }
+
+  async deleteContentItem(workspaceId: string, contentId: string) {
+    const [deleted] = await this.db
+      .delete(contentItems)
+      .where(
+        and(
+          eq(contentItems.workspaceId, workspaceId),
+          eq(contentItems.id, contentId),
+        ),
+      )
+      .returning();
+    return deleted ?? null;
   }
 
   // --- Content Studio, Versions, Reviews, Approvals ---
@@ -404,7 +427,9 @@ export class MarketingRepository {
 
       if (params.incrementRevisionCount) {
         if (
-          !["draft", "revise", "blocked", "rejected"].includes(item.status)
+          !["draft", "revise", "blocked", "rejected", "pending_approval"].includes(
+            item.status,
+          )
         ) {
           throw new ConflictError(
             `Không thể chạy AI chỉnh sửa cho bài viết ở trạng thái '${item.status}'.`,

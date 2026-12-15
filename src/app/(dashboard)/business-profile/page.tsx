@@ -41,7 +41,7 @@ export default async function BusinessProfilePage() {
   }
 
   const service = new KnowledgeService();
-  const profile = await service.getBusinessProfile(ws.id);
+  const profile = await service.getBusinessProfile(ws.id, { bypassCache: true });
 
   return (
     <BusinessProfilePanel

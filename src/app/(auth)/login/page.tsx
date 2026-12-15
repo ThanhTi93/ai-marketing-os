@@ -57,6 +57,16 @@ export default function LoginPage() {
         return;
       }
 
+      const params = new URLSearchParams(window.location.search);
+      const inviteToken = params.get("invite")?.trim();
+      if (inviteToken) {
+        await fetch("/api/v1/workspaces/accept-invite", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ token: inviteToken }),
+        }).catch(() => {});
+      }
+
       router.push("/");
       router.refresh();
     } catch {

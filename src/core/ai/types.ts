@@ -15,12 +15,19 @@ export interface AIToolCall {
   id: string;
   name: string;
   arguments: Record<string, unknown>;
+  /** Preserved for Gemini 3+ thinking models which require echoing thoughtSignature on tool continuations. */
+  thoughtSignature?: string;
 }
 
 export interface AIToolResultMessage {
   callId: string;
   name: string;
   output: Record<string, unknown>;
+}
+
+export interface AIToolRoundHistory {
+  calls: AIToolCall[];
+  results: AIToolResultMessage[];
 }
 
 export interface AIGenerateRequest {
@@ -31,7 +38,11 @@ export interface AIGenerateRequest {
   maxOutputTokens?: number;
   topP?: number;
   expectJson?: boolean;
+  /** Enable native Google Search Grounding (GeminiProvider) for live factual verification. */
+  enableGoogleSearch?: boolean;
   tools?: AIToolSpec[];
+  /** Full multi-round tool conversation history (preferred over single-round priorToolCalls/toolResults). */
+  toolHistory?: AIToolRoundHistory[];
   priorToolCalls?: AIToolCall[];
   toolResults?: AIToolResultMessage[];
   signal?: AbortSignal;

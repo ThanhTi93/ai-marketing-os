@@ -42,6 +42,7 @@ export default async function SocialAccountsPage() {
   const canManage = hasPermission(ws.permissions, "integrations:manage");
   const canCheckHealth =
     canManage || hasPermission(ws.permissions, "publishing:execute");
+  const canAnalyzeAi = hasPermission(ws.permissions, "agents:execute");
 
   return (
     <SocialAccountsPanel
@@ -50,6 +51,7 @@ export default async function SocialAccountsPage() {
       timezone={ws.timezone}
       canManage={canManage}
       canCheckHealth={canCheckHealth}
+      canAnalyzeAi={canAnalyzeAi}
       integrations={integrations}
     />
   );

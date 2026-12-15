@@ -137,6 +137,24 @@
 | `GET/POST` | `/api/v1/workspaces/[workspaceId]/publishing/jobs` | Session / Service | `publishing:read` / `publishing:execute` | List publishing jobs with `attempts` history / execute idempotent publishing strictly for human-`APPROVED` latest content version (`confirmLivePublish: true` required for human LIVE) |
 | `POST` | `/api/v1/workspaces/[workspaceId]/publishing/jobs/[jobId]/retry` | Session / Service | `publishing:execute` | Bounded retry (max 3 attempts, re-verifies Approval Gate, mode parity & LIVE confirmation, preserves `mediaUrl`) or `action: "recover_stale"` for jobs stuck in `publishing` > 2 min |
 
-## 10. Planned Endpoints (Phases 7–8)
-- **Phase 7 (CRM)**: `POST /api/v1/leads/qualify`, `GET/PATCH /api/v1/leads`
-- **Phase 8 (Analytics)**: `POST /api/v1/analytics/reports`, `GET /api/v1/analytics/overview`
+## 10. Phase 7 Endpoints — Lead Generation, CRM Pipeline & AI Sales/CSKH Drafts (Implemented Now)
+| Method | Endpoint | Auth | Permission | Purpose |
+| --- | --- | --- | --- | --- |
+| `GET/POST` | `/api/v1/workspaces/[workspaceId]/leads` | Session / Service | `leads:read` / `leads:manage` | List leads (with stage/tier/handoff/search filters & KPI metrics) / capture lead with normalized phone/email deduplication, cross-workspace campaign check & `Idempotency-Key` |
+| `GET/PATCH/DELETE` | `/api/v1/workspaces/[workspaceId]/leads/[leadId]` | Session / Service (`DELETE` & `resolveHandoff` Human Only) | `leads:read` / `leads:manage` | Fetch lead detail (activities, status history, conversations) / update lead, transition pipeline stage (records `lead_status_history`), resolve human handoff / delete lead |
+| `POST` | `/api/v1/workspaces/[workspaceId]/leads/[leadId]/qualify` | Session / Service | `leads:manage` (+ `agents:execute` for AI) | Run deterministic BANT or AI `lead-generation` qualification (`crm_guidance_v1`) with mandatory deterministic handoff safety net |
+| `POST` | `/api/v1/workspaces/[workspaceId]/leads/[leadId]/activities` | Session / Service | `leads:manage` | Log manual CRM activity (`note`, `call`, `email`, `meeting`) |
+| `GET/POST` | `/api/v1/workspaces/[workspaceId]/leads/[leadId]/conversations` | Session / Service | `leads:read` / `leads:manage` | List / create multi-channel customer conversations with automatic escalation detection |
+| `POST` | `/api/v1/workspaces/[workspaceId]/conversations/[conversationId]/suggest-reply` | Session / Service | `leads:manage` + `agents:execute` | Generate structured `agent_draft` (`pending_review`, never auto-sent) via `sales-assistant` or `customer-care` agent + objection handlers, next steps & handoff flag |
+| `POST` | `/api/v1/workspaces/[workspaceId]/conversations/[conversationId]/messages` | Session / Service (`review_draft`, `add_human_reply`, `resolve_handoff` Human Only) | `leads:manage` | Record customer message or human-reviewed draft decision (`approve_ready`, `mark_logged_sent`, `reject`) & handoff resolution |
+
+## 11. Phase 8 Endpoints — Analytics, Growth Optimizer & 1-Click Auto-Pilot (Implemented Now)
+| Method | Endpoint | Auth | Permission | Purpose |
+| --- | --- | --- | --- | --- |
+| `POST` | `/api/v1/workspaces/[workspaceId]/business-profile/analyze-urls` | Session (Human Only) | `knowledge:manage` | Safely scan public Website / Facebook Page / TikTok URLs (DNS-pinned SSRF guard), synthesize Business Profile suggestions & optionally save auto-chunked Knowledge Document |
+| `POST` | `/api/v1/workspaces/[workspaceId]/integrations/[integrationId]/analyze-plan` | Session / Service | `agents:execute` | Scan connected Website / Facebook Page / TikTok channel, save audit to Knowledge Base, run AI strategist for tailored 30-day Growth Plan, auto-generate channel ideas & growth experiments, and persist plan in integration metadata |
+| `GET` | `/api/v1/workspaces/[workspaceId]/analytics/overview` | Session / Service | `analytics:read` | Cross-module live PostgreSQL analytics snapshot (content, publishing, CRM conversion, AI token/USD cost, channel CTR/ROAS, growth experiments) |
+| `GET/POST` | `/api/v1/workspaces/[workspaceId]/analytics/metrics` | Session / Service | `analytics:read` / `content:write` | List / upsert daily channel performance metrics (`daily_metrics`) |
+| `GET/POST` | `/api/v1/workspaces/[workspaceId]/analytics/reports` | Session / Service | `analytics:read` (+ `agents:execute` for AI) | List / generate daily, weekly, or monthly reports via `data-analyst` / `growth-optimizer` (`analytics_report_v1`) and auto-propose Growth Experiments |
+| `GET/POST/PATCH` | `/api/v1/workspaces/[workspaceId]/analytics/experiments` (`/[experimentId]`) | Session / Service | `analytics:read` / `content:write` | Manage Growth Experiments (`proposed`, `running`, `won`, `inconclusive`, `stopped`) |
+| `POST` | `/api/v1/workspaces/[workspaceId]/automation/daily-cycle` | Session / Service | `agents:execute` + `content:write` | 1-click Auto-Pilot Daily Cycle (`Idempotency-Key` protected): Website sync -> Market Research -> Deduplicated Ideas -> Content + 100-pt Quality Gate (stops at Human Approval) -> Daily Growth Report |

@@ -10,6 +10,11 @@ import { scrubExactSecrets, scrubSensitiveString } from "@/lib/logger";
 import type { IntegrationsRepository } from "@/modules/integrations/repository";
 import { createIntegrationSchema } from "@/modules/integrations/schemas";
 import { IntegrationsService } from "@/modules/integrations/service";
+import {
+  ALLOWED_CMS_COLLECTIONS,
+  cmsMutationSchema,
+  isAllowedCmsCollection,
+} from "@/modules/integrations/website-cms-write";
 import type { UserActor } from "@/types/auth";
 
 const TEST_MASTER_KEY =
@@ -733,5 +738,70 @@ describe("Phase 6 — Platform Integrations & Idempotent Publishing Queue", () =
         correlationId: "corr-10",
       }),
     ).rejects.toBeInstanceOf(ConflictError);
+  });
+
+  it("supports multi-industry public Website CMS collections while blocking sensitive tables & empty payloads", () => {
+    expect(ALLOWED_CMS_COLLECTIONS).toContain("products");
+    expect(ALLOWED_CMS_COLLECTIONS).toContain("services");
+    expect(ALLOWED_CMS_COLLECTIONS).toContain("blog_posts");
+    expect(isAllowedCmsCollection("products")).toBe(true);
+    expect(isAllowedCmsCollection("real_estate_listings")).toBe(true);
+    expect(isAllowedCmsCollection("accounts")).toBe(false);
+    expect(isAllowedCmsCollection("payments")).toBe(false);
+    expect(isAllowedCmsCollection("leads")).toBe(false);
+    expect(isAllowedCmsCollection("sessions")).toBe(false);
+    expect(isAllowedCmsCollection("orders")).toBe(false);
+
+    expect(
+      cmsMutationSchema.safeParse({
+        action: "create",
+        collection: "products",
+        data: { title: "Ghế công thái học Pro", price: 4500000 },
+      }).success,
+    ).toBe(true);
+
+    expect(
+      cmsMutationSchema.safeParse({
+        action: "update",
+        collection: "courses",
+        id: 12,
+        data: { title: "Khóa học AI cập nhật" },
+      }).success,
+    ).toBe(true);
+
+    expect(
+      cmsMutationSchema.safeParse({
+        action: "create",
+        collection: "accounts",
+        data: { email: "attacker@example.com" },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      cmsMutationSchema.safeParse({
+        action: "update",
+        collection: "payments",
+        id: 1,
+        data: { status: "paid" },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      cmsMutationSchema.safeParse({
+        action: "update",
+        collection: "orders",
+        id: 1,
+        data: { status: "completed" },
+      }).success,
+    ).toBe(false);
+
+    expect(
+      cmsMutationSchema.safeParse({
+        action: "update",
+        collection: "courses",
+        id: 12,
+        data: {},
+      }).success,
+    ).toBe(false);
   });
 });

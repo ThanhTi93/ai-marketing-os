@@ -1,11 +1,15 @@
 import "server-only";
 import crypto from "crypto";
-import { and, count, desc, eq, gte, isNull, or } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, or } from "drizzle-orm";
 import { SYSTEM_ROLE_DEFINITIONS } from "@/config/permissions";
 import { ConflictError, NotFoundError } from "@/core/errors/app-error";
 import { getDb, type Database } from "@/database";
 import {
+  accounts,
+  aiProviders,
   auditLogs,
+  brands,
+  platformIntegrations,
   roles,
   serviceAccounts,
   users,
@@ -27,6 +31,44 @@ export interface UserWorkspaceSummary {
   roleName: string;
   permissions: string[];
   createdAt: Date;
+}
+
+export interface BusinessChannelStatus {
+  connected: boolean;
+  integrationId: string | null;
+  displayName: string | null;
+  accountIdentifier: string | null;
+  mode: string | null;
+  healthStatus: string | null;
+  autoReplyEnabled?: boolean;
+}
+
+export interface BusinessAiKeySummary {
+  hasCustomKey: boolean;
+  activeProviders: Array<{
+    id: string;
+    provider: string;
+    displayName: string;
+    keyHint: string | null;
+    defaultModel: string;
+  }>;
+}
+
+export interface UserBusinessOverview {
+  id: string;
+  name: string;
+  slug: string;
+  roleSlug: string;
+  roleName: string;
+  brandName: string;
+  industry: string;
+  websiteUrl: string | null;
+  channels: {
+    facebook: BusinessChannelStatus;
+    website: BusinessChannelStatus;
+    tiktok: BusinessChannelStatus;
+  };
+  aiKeys: BusinessAiKeySummary;
 }
 
 export interface WorkspaceMemberRecord {
@@ -106,6 +148,135 @@ export class WorkspaceRepository {
         ),
       )
       .orderBy(desc(workspaces.createdAt));
+  }
+
+  async findUserBusinessesWithDetails(
+    userId: string,
+  ): Promise<UserBusinessOverview[]> {
+    const baseWorkspaces = await this.findUserWorkspaces(userId);
+    if (baseWorkspaces.length === 0) return [];
+
+    const wsIds = baseWorkspaces.map((w) => w.id);
+    const [brandRows, integrationRows, providerRows] = await Promise.all([
+      this.db
+        .select({
+          workspaceId: brands.workspaceId,
+          name: brands.name,
+          industry: brands.industry,
+          websiteUrl: brands.websiteUrl,
+        })
+        .from(brands)
+        .where(inArray(brands.workspaceId, wsIds)),
+      this.db
+        .select({
+          id: platformIntegrations.id,
+          workspaceId: platformIntegrations.workspaceId,
+          platform: platformIntegrations.platform,
+          displayName: platformIntegrations.displayName,
+          accountIdentifier: platformIntegrations.accountIdentifier,
+          mode: platformIntegrations.mode,
+          status: platformIntegrations.status,
+          healthStatus: platformIntegrations.healthStatus,
+          metadata: platformIntegrations.metadata,
+        })
+        .from(platformIntegrations)
+        .where(
+          and(
+            inArray(platformIntegrations.workspaceId, wsIds),
+            eq(platformIntegrations.status, "active"),
+          ),
+        ),
+      this.db
+        .select({
+          id: aiProviders.id,
+          workspaceId: aiProviders.workspaceId,
+          provider: aiProviders.provider,
+          displayName: aiProviders.displayName,
+          encryptedApiKey: aiProviders.encryptedApiKey,
+          keyHint: aiProviders.keyHint,
+          defaultModel: aiProviders.defaultModel,
+          status: aiProviders.status,
+        })
+        .from(aiProviders)
+        .where(
+          and(
+            inArray(aiProviders.workspaceId, wsIds),
+            eq(aiProviders.status, "active"),
+          ),
+        ),
+    ]);
+
+    const brandByWs = new Map(brandRows.map((b) => [b.workspaceId, b]));
+    const emptyChannel = (): BusinessChannelStatus => ({
+      connected: false,
+      integrationId: null,
+      displayName: null,
+      accountIdentifier: null,
+      mode: null,
+      healthStatus: null,
+    });
+
+    return baseWorkspaces.map((ws) => {
+      const brand = brandByWs.get(ws.id);
+      const wsIntegrations = integrationRows.filter(
+        (i) => i.workspaceId === ws.id,
+      );
+      const pickChannel = (platform: string): BusinessChannelStatus => {
+        const match = wsIntegrations.find((i) => i.platform === platform);
+        if (!match) return emptyChannel();
+        return {
+          connected: true,
+          integrationId: match.id,
+          displayName: match.displayName,
+          accountIdentifier: match.accountIdentifier,
+          mode: match.mode,
+          healthStatus: match.healthStatus,
+          autoReplyEnabled:
+            (match.metadata as Record<string, unknown> | null)
+              ?.autoReplyEnabled === true,
+        };
+      };
+
+      const wsProviders = providerRows
+        .filter(
+          (p) =>
+            p.workspaceId === ws.id &&
+            p.provider !== "mock" &&
+            Boolean(p.encryptedApiKey),
+        )
+        .map((p) => ({
+          id: p.id,
+          provider: p.provider,
+          displayName: p.displayName,
+          keyHint: p.keyHint,
+          defaultModel: p.defaultModel,
+        }));
+
+      const websiteChannel = pickChannel("website_cms");
+      if (!websiteChannel.connected && brand?.websiteUrl) {
+        websiteChannel.displayName = brand.websiteUrl;
+      }
+
+      return {
+        id: ws.id,
+        name: ws.name,
+        slug: ws.slug,
+        roleSlug: ws.roleSlug,
+        roleName: ws.roleName,
+        brandName: brand?.name?.trim() || ws.name,
+        industry: brand?.industry?.trim() || "",
+        websiteUrl: brand?.websiteUrl ?? null,
+        channels: {
+          facebook: pickChannel("facebook"),
+          website: websiteChannel,
+          tiktok: pickChannel("tiktok"),
+        },
+        aiKeys: {
+          hasCustomKey: wsProviders.length > 0,
+          activeProviders: wsProviders,
+        },
+      };
+    });
   }
 
   async findWorkspaceById(workspaceId: string) {
@@ -287,6 +458,126 @@ export class WorkspaceRepository {
       })
       .returning();
     return created!;
+  }
+
+  async provisionUserAndMember(params: {
+    workspaceId: string;
+    name: string;
+    email: string;
+    passwordHash: string;
+    roleId: string;
+  }) {
+    return this.db.transaction(async (tx) => {
+      const now = new Date();
+      const userId = crypto.randomUUID();
+      const [createdUser] = await tx
+        .insert(users)
+        .values({
+          id: userId,
+          name: params.name,
+          email: params.email.toLowerCase(),
+          emailVerified: false,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+
+      await tx.insert(accounts).values({
+        id: crypto.randomUUID(),
+        accountId: userId,
+        providerId: "credential",
+        userId,
+        password: params.passwordHash,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      const [member] = await tx
+        .insert(workspaceMembers)
+        .values({
+          id: crypto.randomUUID(),
+          workspaceId: params.workspaceId,
+          userId,
+          roleId: params.roleId,
+          status: "active",
+          joinedAt: now,
+        })
+        .returning();
+
+      return { user: createdUser!, member: member! };
+    });
+  }
+
+  async updateMemberRoleAtomically(
+    workspaceId: string,
+    memberId: string,
+    newRoleId: string,
+    newRoleSlug: string,
+    assertCanManageRole: (currentRoleSlug: string, targetRoleSlug: string) => void,
+  ): Promise<{ userId: string; previousRoleSlug: string; roleSlug: string }> {
+    return this.db.transaction(async (tx) => {
+      await tx
+        .select({ id: workspaces.id })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .for("update");
+
+      const [member] = await tx
+        .select({
+          memberId: workspaceMembers.id,
+          userId: workspaceMembers.userId,
+          roleSlug: roles.slug,
+        })
+        .from(workspaceMembers)
+        .innerJoin(roles, eq(workspaceMembers.roleId, roles.id))
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.id, memberId),
+          ),
+        )
+        .limit(1);
+
+      if (!member) {
+        throw new NotFoundError("Không tìm thấy thành viên trong workspace.");
+      }
+
+      assertCanManageRole(member.roleSlug, newRoleSlug);
+
+      if (member.roleSlug === "owner" && newRoleSlug !== "owner") {
+        const [ownerRow] = await tx
+          .select({ value: count() })
+          .from(workspaceMembers)
+          .innerJoin(roles, eq(workspaceMembers.roleId, roles.id))
+          .where(
+            and(
+              eq(workspaceMembers.workspaceId, workspaceId),
+              eq(roles.slug, "owner"),
+            ),
+          );
+        if (Number(ownerRow?.value ?? 0) <= 1) {
+          throw new ConflictError(
+            "Không thể hạ quyền chủ sở hữu cuối cùng của workspace.",
+          );
+        }
+      }
+
+      await tx
+        .update(workspaceMembers)
+        .set({ roleId: newRoleId })
+        .where(
+          and(
+            eq(workspaceMembers.workspaceId, workspaceId),
+            eq(workspaceMembers.id, memberId),
+          ),
+        );
+
+      return {
+        userId: member.userId,
+        previousRoleSlug: member.roleSlug,
+        roleSlug: newRoleSlug,
+      };
+    });
   }
 
   async findMemberById(workspaceId: string, memberId: string) {

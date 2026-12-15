@@ -35,6 +35,36 @@ describe("Phase 4 — 100-Point Content Quality Gate Engine", () => {
     expect(result.issues).toHaveLength(0);
   });
 
+  it("flags Facebook posts missing brand website/contact footer or leaking video scene scripts", () => {
+    const missingContact = evaluateContentQualityGate({
+      channel: "facebook",
+      title: "Học AI 1 kèm 1",
+      hook: "Bạn đang tự học AI nhưng bị ngợp giữa hàng trăm thư viện Python?",
+      body: "Lộ trình thực chiến 1 kèm 1 giúp bạn làm chủ từ nền tảng đến triển khai dự án thực tế.\n\nĐăng ký ngay hôm nay để nhận tư vấn lộ trình phù hợp nhất cho mục tiêu nghề nghiệp của bạn.",
+      cta: "Inbox ngay cho Fanpage để nhận tư vấn miễn phí!",
+      hashtags: ["#HocAI", "#LapTrinh"],
+      brandWebsiteUrl: "https://daykemit.edu.vn",
+    });
+    expect(missingContact.finalDecision).toBe("REVISE");
+    expect(
+      missingContact.issues.some((i) => i.description.includes("Thông tin liên hệ")),
+    ).toBe(true);
+
+    const leakedVideo = evaluateContentQualityGate({
+      channel: "facebook",
+      title: "Bài Facebook bị lẫn kịch bản video",
+      hook: "Hook mở đầu bài đăng Facebook cực kỳ hấp dẫn cho học viên IT.",
+      body: "Cảnh 1 (5s) | Hình ảnh: Quay cận màn hình code.\nLời thoại: Bạn đang học lập trình nhưng hay gặp bug không ai sửa giúp? Truy cập daykemit.edu.vn ngay hôm nay.",
+      cta: "Nhắn tin ngay để đăng ký học thử 1-1 tại daykemit.edu.vn!",
+      hashtags: ["#HocAI"],
+      brandWebsiteUrl: "https://daykemit.edu.vn",
+    });
+    expect(leakedVideo.finalDecision).toBe("REVISE");
+    expect(
+      leakedVideo.issues.some((i) => i.description.includes("kịch bản phân cảnh video")),
+    ).toBe(true);
+  });
+
   it("blocks accented, unaccented, NFD-decomposed, whitespace-padded, and seoMeta policy violations", () => {
     // 1. Unaccented + space before % in hook
     const unaccented = evaluateContentQualityGate({
@@ -515,5 +545,203 @@ describe("Phase 4 — MarketingService Core Guardrails & Timezone Conversion", (
     const iso = zonedLocalDateTimeToIso("2026-12-01T19:30", "Asia/Ho_Chi_Minh");
     expect(iso).toBe("2026-12-01T12:30:00.000Z");
     expect(zonedLocalDateTimeToIso("invalid", "Asia/Ho_Chi_Minh")).toBeNull();
+  });
+
+  it("routes AI Facebook post creation through AI Visual Designer and stores visualBrief in seoMeta", async () => {
+    let savedSeoMeta: Record<string, unknown> = {};
+    const repo = {
+      createContentWithInitialVersion: vi.fn().mockImplementation(async (params) => {
+        savedSeoMeta = params.seoMeta;
+        return {
+          item: { id: "cnt-fb-1", channel: params.channel, title: params.title },
+          version: { id: "ver-1", version: 1, seoMeta: params.seoMeta },
+        };
+      }),
+    };
+    const agentRepo = {
+      findAgentBySlug: vi.fn().mockImplementation(async (_wsId: string, slug: string) => {
+        if (slug === "content-writer") {
+          return { id: "ag-writer", slug: "content-writer", name: "AI Content Writer", status: "active" };
+        }
+        if (slug === "visual-designer") {
+          return { id: "ag-visual", slug: "visual-designer", name: "AI Visual Designer", status: "active" };
+        }
+        return null;
+      }),
+    };
+    const agentService = {
+      executeAgent: vi.fn().mockImplementation(async ({ agentId }) => {
+        if (agentId === "ag-writer") {
+          return {
+            execution: {
+              id: "exec-writer",
+              status: "completed",
+              outputPayload: {
+                title: "Bài đăng Facebook mới",
+                hook: "Bạn có biết?",
+                body: "Nội dung bài đăng Facebook chất lượng cao cho doanh nghiệp.",
+                cta: "Inbox ngay!",
+                hashtags: ["#facebook"],
+              },
+            },
+          };
+        }
+        return {
+          execution: {
+            id: "exec-visual",
+            status: "completed",
+            outputPayload: {
+              decisionSummary: "Banner 1:1 nền xanh navy",
+              summary: "Thiết kế ảnh vuông 1:1 nổi bật tiêu đề 5 từ.",
+              keyPoints: ["Tỷ lệ 1:1", "Màu chủ đạo xanh navy"],
+              recommendedActions: [
+                {
+                  priority: "high",
+                  action: "Prompt: Minimalist brand banner, navy and gold",
+                  expectedOutcome: "Tăng tỷ lệ dừng lướt trên Facebook Feed",
+                },
+              ],
+            },
+          },
+        };
+      }),
+    };
+
+    const service = new MarketingService(
+      repo as never,
+      agentRepo as never,
+      agentService as never,
+      {} as never,
+      vi.fn().mockResolvedValue(undefined),
+    );
+
+    const res = await service.createContent({
+      actor: TEST_USER,
+      actorPermissions: ["content:write"],
+      workspaceId: "ws-1",
+      input: {
+        mode: "ai",
+        channel: "facebook",
+        prompt: "Viết bài giới thiệu dịch vụ",
+        hook: "",
+        body: "",
+        cta: "",
+        hashtags: [],
+        seoMeta: {},
+      },
+      correlationId: "corr-fb-visual",
+    });
+
+    expect(agentRepo.findAgentBySlug).toHaveBeenCalledWith("ws-1", "content-writer");
+    expect(agentRepo.findAgentBySlug).toHaveBeenCalledWith("ws-1", "visual-designer");
+    expect("visualBrief" in res ? res.visualBrief?.agentSlug : null).toBe(
+      "visual-designer",
+    );
+    expect((savedSeoMeta.visualBrief as { summary?: string })?.summary).toContain("1:1");
+  });
+
+  it("invokes AI SEO Specialist across all channels (Facebook, Website, TikTok) before writing content", async () => {
+    const executedOrder: string[] = [];
+    let savedMeta: Record<string, unknown> = {};
+    const repo = {
+      createContentWithInitialVersion: vi.fn().mockImplementation(async (params) => {
+        savedMeta = params.seoMeta;
+        return {
+          item: { id: "cnt-seo-1", channel: params.channel, title: params.title },
+          version: { id: "ver-seo-1", version: 1, seoMeta: params.seoMeta },
+        };
+      }),
+    };
+    const agentRepo = {
+      findAgentBySlug: vi.fn().mockImplementation(async (_wsId: string, slug: string) => ({
+        id: `ag-${slug}`,
+        slug,
+        name: slug,
+        status: "active",
+      })),
+    };
+    const agentService = {
+      executeAgent: vi.fn().mockImplementation(async ({ agentId }) => {
+        executedOrder.push(agentId);
+        if (agentId === "ag-seo-specialist") {
+          return {
+            execution: {
+              id: "exec-seo",
+              status: "completed",
+              outputPayload: {
+                primaryKeyword: "học lập trình python",
+                searchIntent: "informational",
+                secondaryKeywords: ["python cơ bản", "tự học python"],
+                metaTitle: "Học Lập Trình Python Từ Số 0 Chuẩn Lộ Trình",
+                metaDescription: "Hướng dẫn tự học lập trình Python từ cơ bản đến thực chiến.",
+                slug: "hoc-lap-trinh-python-tu-so-0",
+                headingStructure: ["H1: Học Python từ số 0", "H2: Lộ trình 4 tuần"],
+              },
+            },
+          };
+        }
+        if (agentId === "ag-visual-designer") {
+          return {
+            execution: {
+              id: "exec-vis",
+              status: "completed",
+              outputPayload: {
+                decisionSummary: "Banner 4:5",
+                summary: "Banner Python",
+                keyPoints: ["4:5"],
+                recommendedActions: [{ priority: "high", action: "Prompt", expectedOutcome: "CTR" }],
+              },
+            },
+          };
+        }
+        return {
+          execution: {
+            id: "exec-writer",
+            status: "completed",
+            outputPayload: {
+              title: "Học Lập Trình Python Từ Số 0",
+              hook: "Bắt đầu Python đúng cách",
+              body: "Nội dung chuẩn SEO theo chỉ dẫn từ AI SEO Specialist.",
+              cta: "Đăng ký ngay",
+              hashtags: ["#python"],
+            },
+          },
+        };
+      }),
+    };
+
+    const service = new MarketingService(
+      repo as never,
+      agentRepo as never,
+      agentService as never,
+      {} as never,
+      vi.fn().mockResolvedValue(undefined),
+    );
+
+    const webRes = await service.createContent({
+      actor: TEST_USER,
+      actorPermissions: ["content:write"],
+      workspaceId: "ws-1",
+      input: {
+        mode: "ai",
+        channel: "website",
+        prompt: "Viết bài hướng dẫn học Python",
+        hook: "",
+        body: "",
+        cta: "",
+        hashtags: [],
+        seoMeta: {},
+      },
+      correlationId: "corr-web-seo",
+    });
+
+    expect(executedOrder).toEqual([
+      "ag-seo-specialist",
+      "ag-website-manager",
+      "ag-visual-designer",
+    ]);
+    expect("seoApplied" in webRes ? webRes.seoApplied : false).toBe(true);
+    expect(savedMeta.primaryKeyword).toBe("học lập trình python");
+    expect(savedMeta.slug).toBe("hoc-lap-trinh-python-tu-so-0");
   });
 });

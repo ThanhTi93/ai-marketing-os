@@ -52,7 +52,7 @@ export const aiProviders = pgTable(
       .defaultNow(),
   },
   (table) => [
-    uniqueIndex("ai_providers_workspace_provider_uidx").on(
+    index("ai_providers_workspace_provider_idx").on(
       table.workspaceId,
       table.provider,
     ),
@@ -262,6 +262,47 @@ export const agentEvaluations = pgTable(
     index("agent_evaluations_workspace_exec_idx").on(
       table.workspaceId,
       table.executionId,
+    ),
+  ],
+);
+
+export const agentCommandRuns = pgTable(
+  "agent_command_runs",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
+    command: text("command").notNull(),
+    targetChannel: text("target_channel").notNull().default("auto"),
+    offeringId: text("offering_id"),
+    maxSpecialists: integer("max_specialists").notNull().default(3),
+    status: text("status").notNull().default("running"), // 'running' | 'paused_sleeping' | 'completed' | 'failed'
+    currentStepIndex: integer("current_step_index").notNull().default(0), // 0 = director, 1+ = plan[index - 1]
+    pausedAgentSlug: text("paused_agent_slug"),
+    pausedAgentName: text("paused_agent_name"),
+    pausedReason: text("paused_reason"),
+    checkpointState: jsonb("checkpoint_state")
+      .$type<Record<string, unknown>>()
+      .notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("agent_command_runs_workspace_created_idx").on(
+      table.workspaceId,
+      table.createdAt,
+    ),
+    index("agent_command_runs_workspace_status_idx").on(
+      table.workspaceId,
+      table.status,
     ),
   ],
 );

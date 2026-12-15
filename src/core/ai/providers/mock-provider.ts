@@ -277,6 +277,34 @@ function buildDeterministicPayload(
         ],
       };
 
+    case "visual_brief_v1":
+      return {
+        decisionSummary: `[Mock v${promptVersion}] Thiết kế concept hình ảnh chuẩn visual_brief_v1 kèm bảng màu HEX và prompt tiếng Anh${toolSummary}.`,
+        summary: `Concept hình ảnh đồng bộ thương hiệu cho: ${cleanSnippet.slice(0, 100)}`,
+        keyPoints: [
+          "Tỷ lệ khung hình 16:9 chuẩn banner Website / Social.",
+          "Bảng màu tương phản cao, chữ rõ trên màn hình di động.",
+        ],
+        visualSpec: {
+          aspectRatio: "16:9",
+          colorPaletteHex: ["#0F172A", "#38BDF8", "#F59E0B"],
+          layoutComposition: "Bố cục quy tắc 1/3, chủ thể bên phải, vùng an toàn bên trái cho chữ.",
+          focalPoint: "Chủ thể sắc nét ở trung tâm với ánh sáng điện ảnh.",
+          onImageText: "Giải Pháp Tăng Trưởng Bền Vững",
+          imageGenPromptEn:
+            "Cinematic editorial brand visual in modern studio lighting, deep navy and cyan palette, clean composition, ultra-sharp details, no text, no watermark.",
+          negativePrompt: "text, letters, watermark, blurry, low quality",
+        },
+        recommendedActions: [
+          {
+            priority: "high",
+            action: "Dùng imageGenPromptEn để sinh ảnh chuẩn 16:9 và xuất sang WebP.",
+            expectedOutcome: "Tăng CTR và đồng nhất nhận diện thương hiệu.",
+          },
+        ],
+        confidence: 0.9,
+      };
+
     default:
       return {
         decisionSummary: `[Mock v${promptVersion}] Hoàn tất phân tích yêu cầu marketing có cấu trúc từ MockAIProvider${toolSummary}.`,

@@ -13,8 +13,8 @@ export const createWorkspaceSchema = z.object({
   name: z
     .string()
     .trim()
-    .min(2, "Tên workspace phải có ít nhất 2 ký tự.")
-    .max(80, "Tên workspace tối đa 80 ký tự."),
+    .min(2, "Tên doanh nghiệp phải có ít nhất 2 ký tự.")
+    .max(80, "Tên doanh nghiệp tối đa 80 ký tự."),
   slug: z
     .string()
     .trim()
@@ -28,6 +28,15 @@ export const createWorkspaceSchema = z.object({
     .optional(),
   timezone: ianaTimezoneSchema.default("Asia/Ho_Chi_Minh"),
   locale: z.enum(["vi"]).default("vi"),
+  industry: z.string().trim().max(120).optional(),
+  websiteUrl: z.string().trim().max(300).optional(),
+  aiProvider: z
+    .object({
+      provider: z.enum(["gemini", "openai", "anthropic"]),
+      apiKey: z.string().trim().min(8, "API Key quá ngắn.").max(300),
+      defaultModel: z.string().trim().min(2).max(120).optional(),
+    })
+    .optional(),
 });
 
 export const updateWorkspaceSchema = z.object({
@@ -44,6 +53,33 @@ export const updateWorkspaceSchema = z.object({
 export const addWorkspaceMemberSchema = z.object({
   email: z.string().trim().toLowerCase().email("Email không hợp lệ."),
   roleSlug: z.enum(["owner", "admin", "editor", "reviewer", "viewer"]),
+});
+
+export const provisionWorkspaceMemberSchema = z.object({
+  name: z
+    .string()
+    .trim()
+    .min(2, "Họ tên phải có ít nhất 2 ký tự.")
+    .max(80, "Họ tên tối đa 80 ký tự."),
+  email: z.string().trim().toLowerCase().email("Email không hợp lệ."),
+  password: z
+    .string()
+    .min(8, "Mật khẩu tối thiểu 8 ký tự.")
+    .max(128, "Mật khẩu tối đa 128 ký tự."),
+  roleSlug: z.enum(["admin", "editor", "reviewer", "viewer"]),
+});
+
+export const updateMemberRoleSchema = z.object({
+  roleSlug: z.enum(["owner", "admin", "editor", "reviewer", "viewer"]),
+});
+
+export const createInviteLinkSchema = z.object({
+  roleSlug: z.enum(["admin", "editor", "reviewer", "viewer"]),
+  expiresInHours: z.number().int().min(1).max(168).default(72),
+});
+
+export const acceptInviteSchema = z.object({
+  token: z.string().trim().min(10, "Mã mời không hợp lệ.").max(2000),
 });
 
 const allowedScopeSet = new Set<string>(ALLOWED_SERVICE_SCOPES);
@@ -73,4 +109,10 @@ export const paginationQuerySchema = z.object({
 export type CreateWorkspaceInput = z.infer<typeof createWorkspaceSchema>;
 export type UpdateWorkspaceInput = z.infer<typeof updateWorkspaceSchema>;
 export type AddWorkspaceMemberInput = z.infer<typeof addWorkspaceMemberSchema>;
+export type ProvisionWorkspaceMemberInput = z.infer<
+  typeof provisionWorkspaceMemberSchema
+>;
+export type UpdateMemberRoleInput = z.infer<typeof updateMemberRoleSchema>;
+export type CreateInviteLinkInput = z.infer<typeof createInviteLinkSchema>;
+export type AcceptInviteInput = z.infer<typeof acceptInviteSchema>;
 export type CreateServiceAccountInput = z.infer<typeof createServiceAccountSchema>;

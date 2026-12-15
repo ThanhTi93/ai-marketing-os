@@ -8,6 +8,7 @@ import {
   type AIProviderName,
   type AIToolCall,
   type AIToolResultMessage,
+  type AIToolRoundHistory,
   type AIToolSpec,
   type AIUsageMetrics,
 } from "@/core/ai/types";
@@ -17,10 +18,12 @@ import {
   type ToolRegistry,
 } from "@/core/tools/registry";
 import { redactSensitiveData } from "@/lib/logger";
+import { reportAgentLiveActivity } from "./live-telemetry";
 import { buildGuardedPrompts } from "./prompt-security";
 
 export interface AgentRuntimeConfig {
   id: string;
+  slug?: string;
   workspaceId: string;
   workspaceName?: string;
   workspaceTimezone?: string;
@@ -88,7 +91,11 @@ export function extractJsonFromModelText(rawText: string): unknown {
   // 2. Markdown ```json ... ``` block anywhere in text
   const fenceMatch = /```(?:json)?\s*([\s\S]*?)\s*```/i.exec(trimmed);
   if (fenceMatch?.[1]) {
-    return JSON.parse(fenceMatch[1].trim());
+    try {
+      return JSON.parse(fenceMatch[1].trim());
+    } catch {
+      // fall through to outermost brace extraction
+    }
   }
 
   // 3. Outermost JSON object braces fallback
@@ -134,8 +141,8 @@ export class AgentExecutor {
       maxToolCallsPerRound?: number;
     },
   ) {
-    this.maxRetries = options?.maxRetries ?? 2;
-    this.retryDelayMs = options?.retryDelayMs ?? 150;
+    this.maxRetries = options?.maxRetries ?? 3;
+    this.retryDelayMs = options?.retryDelayMs ?? 200;
     this.maxToolRounds = options?.maxToolRounds ?? 3;
     this.maxToolCallsPerRound = options?.maxToolCallsPerRound ?? 5;
   }
@@ -152,9 +159,119 @@ export class AgentExecutor {
       query: string,
       limit?: number,
     ) => Promise<Array<{ documentTitle: string; content: string; score: number }>>;
+    searchWebNews?: (
+      query: string,
+      maxItems?: number,
+    ) => Promise<
+      Array<{ title: string; source: string; pubDate: string; link: string }>
+    >;
+    readWebsiteSitemap?: (
+      websiteUrl?: string,
+      maxUrls?: number,
+    ) => Promise<{
+      websiteUrl: string | null;
+      discoveredUrls: string[];
+      note: string;
+    }>;
+    listRecentContents?: (
+      channel?: string,
+      limit?: number,
+    ) => Promise<
+      Array<{
+        title: string;
+        channel: string;
+        status: string;
+        hook: string;
+        updatedAt: string;
+      }>
+    >;
+    lookupCrmLeads?: (
+      query?: string,
+      limit?: number,
+    ) => Promise<
+      Array<{
+        name: string;
+        stage: string;
+        score: number;
+        source: string;
+        interest: string;
+      }>
+    >;
+    readGscInsights?: (
+      days?: number,
+      limit?: number,
+    ) => Promise<{
+      source: "gsc_live" | "workspace_seo_db" | "not_connected";
+      siteUrl: string | null;
+      topQueries: Array<{
+        query: string;
+        clicks: number;
+        impressions: number;
+        ctr: number;
+        position: number;
+      }>;
+      quickWins: Array<{
+        query: string;
+        impressions: number;
+        position: number;
+        ctr: number;
+      }>;
+      note: string;
+    }>;
+    readWebpageContent?: (url: string) => Promise<{
+      url: string;
+      ok: boolean;
+      title: string;
+      metaDescription: string;
+      headings: string[];
+      excerpt: string;
+      note: string;
+    }>;
+    readChannelAnalytics?: (days?: number) => Promise<{
+      periodDays: number;
+      contentByChannel: Record<string, { total: number; published: number }>;
+      leads: {
+        total: number;
+        hot: number;
+        warm: number;
+        pendingHandoffs: number;
+      };
+      aiUsage: {
+        executions: number;
+        estimatedCostUsd: number;
+      };
+    }>;
   }): Promise<AgentExecutionResult> {
     const startedAt = Date.now();
     const steps: ExecutionStepRecord[] = [];
+    const liveSlug = params.agent.slug || params.agent.id;
+    const emitLive = (
+      phase:
+        | "starting"
+        | "loading_context"
+        | "thinking"
+        | "calling_tool"
+        | "validating"
+        | "completed"
+        | "failed",
+      statusText: string,
+      progressPct: number,
+      activeTool: string | null = null,
+    ) => {
+      reportAgentLiveActivity({
+        workspaceId: params.agent.workspaceId,
+        agentId: params.agent.id,
+        agentSlug: liveSlug,
+        agentName: params.agent.name,
+        phase,
+        statusText,
+        activeTool,
+        progressPct,
+        startedAtMs: startedAt,
+      });
+    };
+
+    emitLive("loading_context", "Đang kiểm tra đầu vào & nạp tri thức...", 20);
     const usage: AIUsageMetrics = {
       promptTokens: 0,
       completionTokens: 0,
@@ -273,11 +390,13 @@ export class AgentExecutor {
       Math.max(128, params.agent.maxTokenBudget),
     );
 
+    let actualModelName = params.agent.modelName;
+
     const checkBudgets = (): AgentExecutionResult | null => {
       const tBudget = Date.now();
       const estimatedCostUsd = estimateCostUsd(
         params.agent.modelProvider,
-        params.agent.modelName,
+        actualModelName,
         usage.promptTokens,
         usage.completionTokens,
       );
@@ -334,12 +453,19 @@ export class AgentExecutor {
     };
 
     try {
+      const toolHistory: AIToolRoundHistory[] = [];
       let priorToolCalls: AIToolCall[] | undefined;
       let toolResults: AIToolResultMessage[] | undefined;
       let finalResponse: AIGenerateResponse | null = null;
 
       for (let round = 0; round <= this.maxToolRounds; round++) {
         const tModel = Date.now();
+        const roundPct = Math.min(82, 42 + round * 18);
+        emitLive(
+          "thinking",
+          `Đang suy luận ${params.agent.modelProvider.toUpperCase()} (vòng #${round + 1})...`,
+          roundPct,
+        );
         let modelResponse: AIGenerateResponse | null = null;
         let lastError: unknown = null;
 
@@ -354,6 +480,7 @@ export class AgentExecutor {
               topP: params.agent.topP,
               expectJson: true,
               tools: round < this.maxToolRounds ? toolSpecs : [],
+              toolHistory: toolHistory.length > 0 ? toolHistory : undefined,
               priorToolCalls,
               toolResults,
               signal: controller.signal,
@@ -370,7 +497,12 @@ export class AgentExecutor {
             if (controller.signal.aborted) {
               break;
             }
+            const isOverloaded503 =
+              err instanceof AIProviderError &&
+              err.statusCode === 503 &&
+              process.env.NODE_ENV !== "test";
             const retryable =
+              !isOverloaded503 &&
               err instanceof AIProviderError &&
               err.retryable &&
               attempt < this.maxRetries;
@@ -378,8 +510,14 @@ export class AgentExecutor {
               break;
             }
             try {
+              const isRateOrOverload =
+                err.statusCode === 429 || err.statusCode === 503;
+              const baseDelay =
+                isRateOrOverload && process.env.NODE_ENV !== "test"
+                  ? Math.max(this.retryDelayMs, 2500)
+                  : this.retryDelayMs;
               await abortableSleep(
-                this.retryDelayMs * (attempt + 1),
+                baseDelay * (attempt + 1),
                 controller.signal,
               );
             } catch {
@@ -429,6 +567,7 @@ export class AgentExecutor {
           };
         }
 
+        actualModelName = modelResponse.modelName || actualModelName;
         usage.promptTokens += modelResponse.usage.promptTokens;
         usage.completionTokens += modelResponse.usage.completionTokens;
         usage.totalTokens += modelResponse.usage.totalTokens;
@@ -506,6 +645,12 @@ export class AgentExecutor {
           }
 
           const tTool = Date.now();
+          emitLive(
+            "calling_tool",
+            `Đang gọi tool: ${call.name}...`,
+            Math.min(85, 55 + round * 12),
+            call.name,
+          );
           try {
             const toolOutput = await this.toolRegistry.executeWithGuard({
               toolName: call.name,
@@ -519,6 +664,13 @@ export class AgentExecutor {
                 agentId: params.agent.id,
                 actorPermissions: params.actorPermissions,
                 searchKnowledge: params.searchKnowledge,
+                searchWebNews: params.searchWebNews,
+                readWebsiteSitemap: params.readWebsiteSitemap,
+                listRecentContents: params.listRecentContents,
+                lookupCrmLeads: params.lookupCrmLeads,
+                readGscInsights: params.readGscInsights,
+                readWebpageContent: params.readWebpageContent,
+                readChannelAnalytics: params.readChannelAnalytics,
               },
             });
 
@@ -550,34 +702,51 @@ export class AgentExecutor {
               durationMs: Date.now() - tTool,
             });
 
-            return {
-              status: "failed",
-              outputPayload: null,
-              decisionSummary: null,
-              usage,
-              estimatedCostUsd: estimateCostUsd(
-                params.agent.modelProvider,
-                params.agent.modelName,
-                usage.promptTokens,
-                usage.completionTokens,
-              ),
-              durationMs: Date.now() - startedAt,
-              steps,
-              errorCode: isDenied
-                ? "TOOL_PERMISSION_DENIED"
-                : "TOOL_EXECUTION_ERROR",
-              errorMessage: msg,
-            };
+            // Hard-fail only on RBAC/allowlist security violations; for transient tool runtime
+            // errors (e.g. external web/sitemap timeout), feed structured error back to the LLM
+            // so the agent can gracefully recover using existing Knowledge Base context!
+            if (isDenied) {
+              return {
+                status: "failed",
+                outputPayload: null,
+                decisionSummary: null,
+                usage,
+                estimatedCostUsd: estimateCostUsd(
+                  params.agent.modelProvider,
+                  actualModelName,
+                  usage.promptTokens,
+                  usage.completionTokens,
+                ),
+                durationMs: Date.now() - startedAt,
+                steps,
+                errorCode: "TOOL_PERMISSION_DENIED",
+                errorMessage: msg,
+              };
+            }
+
+            collectedResults.push({
+              callId: call.id,
+              name: call.name,
+              output: {
+                error: msg,
+                recoverable: true,
+                note: "Công cụ gặp lỗi tạm thời; hãy tiếp tục hoàn thành nhiệm vụ bằng dữ liệu Hồ sơ doanh nghiệp & Kho tri thức sẵn có và ghi rõ giới hạn nếu cần.",
+              },
+            });
           }
         }
 
+        toolHistory.push({
+          calls: boundedCalls,
+          results: collectedResults,
+        });
         priorToolCalls = boundedCalls;
         toolResults = collectedResults;
       }
 
-      const estimatedCostUsd = estimateCostUsd(
+      let estimatedCostUsd = estimateCostUsd(
         params.agent.modelProvider,
-        params.agent.modelName,
+        actualModelName,
         usage.promptTokens,
         usage.completionTokens,
       );
@@ -596,17 +765,106 @@ export class AgentExecutor {
         };
       }
 
-      // Final Step: Structured Output Validation (Zod)
+      // Final Step: Structured Output Validation (Zod) with 1-Turn Automatic JSON Repair!
+      const validateRawOutput = (
+        rawText: string,
+      ):
+        | { ok: true; data: Record<string, unknown> }
+        | { ok: false; errorMsg: string } => {
+        let decodedJson: unknown;
+        try {
+          decodedJson = extractJsonFromModelText(rawText);
+        } catch {
+          return {
+            ok: false,
+            errorMsg: "Đầu ra từ mô hình AI không phải JSON hợp lệ.",
+          };
+        }
+        const validated = outputBundle.outputSchema.safeParse(decodedJson);
+        if (!validated.success) {
+          const details = validated.error.issues
+            .map((i) => `${i.path.join(".") || "output"}: ${i.message}`)
+            .join("; ");
+          return {
+            ok: false,
+            errorMsg: `JSON không khớp Output Schema '${outputBundle.key}': ${details}`,
+          };
+        }
+        return { ok: true, data: validated.data as Record<string, unknown> };
+      };
+
       const tValidateOut = Date.now();
-      let decodedJson: unknown;
-      try {
-        decodedJson = extractJsonFromModelText(finalResponse.rawText);
-      } catch {
-        const msg = "Đầu ra từ mô hình AI không phải JSON hợp lệ.";
+      let validation = validateRawOutput(finalResponse.rawText);
+
+      // 1-Turn JSON-Repair Retry (no tools attached -> strict JSON MIME enabled on Gemini/OpenAI!)
+      if (!validation.ok && !controller.signal.aborted && params.provider.name !== "mock") {
+        try {
+          const tRepair = Date.now();
+          emitLive(
+            "validating",
+            "Đang tự động sửa định dạng JSON cho khớp schema...",
+            88,
+          );
+          const repairPrompt = [
+            "Đầu ra JSON trước đó bị lỗi định dạng hoặc thiếu trường bắt buộc:",
+            `Lỗi: ${validation.errorMsg}`,
+            "",
+            "Đầu ra cũ (cắt gọn):",
+            finalResponse.rawText.slice(0, 3500),
+            "",
+            "Hãy trả về DUY NHẤT 1 JSON object hợp lệ khớp chính xác cấu trúc yêu cầu, không thêm văn bản giải thích bên ngoài.",
+          ].join("\n");
+
+          const repaired = await params.provider.generate({
+            modelName: actualModelName,
+            systemPrompt: guardedSystemPrompt,
+            userPrompt: repairPrompt,
+            temperature: 0.1,
+            maxOutputTokens: cappedMaxOutputTokens,
+            expectJson: true,
+            tools: [],
+            signal: controller.signal,
+            metadata: {
+              outputSchemaKey: outputBundle.key,
+              promptVersion: params.agent.promptVersion,
+              toolRound: this.maxToolRounds + 1,
+            },
+          });
+
+          actualModelName = repaired.modelName || actualModelName;
+          usage.promptTokens += repaired.usage.promptTokens;
+          usage.completionTokens += repaired.usage.completionTokens;
+          usage.totalTokens += repaired.usage.totalTokens;
+          estimatedCostUsd = estimateCostUsd(
+            params.agent.modelProvider,
+            actualModelName,
+            usage.promptTokens,
+            usage.completionTokens,
+          );
+
+          addStep({
+            stepType: "model_call",
+            status: "ok",
+            summary: `Vòng tự sửa JSON: ${repaired.provider}/${repaired.modelName} (${repaired.usage.totalTokens} tokens).`,
+            durationMs: Date.now() - tRepair,
+          });
+
+          const repairBudgetFail = checkBudgets();
+          if (repairBudgetFail) {
+            return repairBudgetFail;
+          }
+
+          validation = validateRawOutput(repaired.rawText);
+        } catch {
+          // Keep original validation error if repair call fails
+        }
+      }
+
+      if (!validation.ok) {
         addStep({
           stepType: "validate_output",
           status: "error",
-          summary: msg,
+          summary: validation.errorMsg,
           durationMs: Date.now() - tValidateOut,
         });
         return {
@@ -618,36 +876,11 @@ export class AgentExecutor {
           durationMs: Date.now() - startedAt,
           steps,
           errorCode: "STRUCTURED_OUTPUT_INVALID",
-          errorMessage: msg,
+          errorMessage: validation.errorMsg,
         };
       }
 
-      const validatedOutput = outputBundle.outputSchema.safeParse(decodedJson);
-      if (!validatedOutput.success) {
-        const details = validatedOutput.error.issues
-          .map((i) => `${i.path.join(".") || "output"}: ${i.message}`)
-          .join("; ");
-        const msg = `JSON không khớp Output Schema '${outputBundle.key}': ${details}`;
-        addStep({
-          stepType: "validate_output",
-          status: "error",
-          summary: msg,
-          durationMs: Date.now() - tValidateOut,
-        });
-        return {
-          status: "failed",
-          outputPayload: null,
-          decisionSummary: null,
-          usage,
-          estimatedCostUsd,
-          durationMs: Date.now() - startedAt,
-          steps,
-          errorCode: "STRUCTURED_OUTPUT_INVALID",
-          errorMessage: msg,
-        };
-      }
-
-      const safeOutput = validatedOutput.data as Record<string, unknown>;
+      const safeOutput = validation.data;
       const decisionSummary =
         typeof safeOutput.decisionSummary === "string"
           ? safeOutput.decisionSummary

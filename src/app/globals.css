@@ -78,3 +78,40 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
 }
+
+@keyframes sleepZFloat {
+  0% {
+    opacity: 0;
+    transform: translate(0px, 6px) scale(0.6) rotate(-8deg);
+  }
+  25% {
+    opacity: 1;
+  }
+  75% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(12px, -22px) scale(1.15) rotate(12deg);
+  }
+}
+
+@keyframes sleepBubblePulse {
+  0%,
+  100% {
+    transform: scale(0.75);
+    opacity: 0.85;
+  }
+  50% {
+    transform: scale(1.22);
+    opacity: 1;
+  }
+}
+
+.animate-sleep-z {
+  animation: sleepZFloat 2.4s ease-in-out infinite;
+}
+
+.animate-sleep-bubble {
+  animation: sleepBubblePulse 2.4s ease-in-out infinite;
+}

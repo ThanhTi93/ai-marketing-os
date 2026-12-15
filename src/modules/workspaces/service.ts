@@ -1,4 +1,5 @@
 import "server-only";
+import { hashPassword } from "better-auth/crypto";
 import { canManageTargetRole } from "@/config/permissions";
 import {
   ConflictError,
@@ -11,16 +12,23 @@ import { generateServiceToken } from "@/core/security/tokens";
 import { slugify } from "@/lib/utils";
 import type { RequestActor, UserActor } from "@/types/auth";
 import {
+  createSignedInviteToken,
+  verifySignedInviteToken,
+} from "./invite-token";
+import {
   WorkspaceRepository,
   type OverviewStatsOptions,
   type SafeServiceAccountRecord,
+  type UserBusinessOverview,
   type UserWorkspaceSummary,
   type WorkspaceMemberRecord,
 } from "./repository";
 import type {
   AddWorkspaceMemberInput,
+  CreateInviteLinkInput,
   CreateServiceAccountInput,
   CreateWorkspaceInput,
+  ProvisionWorkspaceMemberInput,
   UpdateWorkspaceInput,
 } from "./schemas";
 
@@ -34,6 +42,10 @@ export class WorkspaceService {
 
   async listUserWorkspaces(userId: string): Promise<UserWorkspaceSummary[]> {
     return this.repo.findUserWorkspaces(userId);
+  }
+
+  async listUserBusinesses(userId: string): Promise<UserBusinessOverview[]> {
+    return this.repo.findUserBusinessesWithDetails(userId);
   }
 
   async createWorkspace(
@@ -68,8 +80,90 @@ export class WorkspaceService {
       resourceId: workspace.id,
       correlationId,
       ipAddress: actor.ipAddress,
-      metadata: { name: workspace.name, slug: workspace.slug },
+      metadata: {
+        name: workspace.name,
+        slug: workspace.slug,
+        industry: input.industry ?? "",
+        hasCustomAiKey: Boolean(input.aiProvider?.apiKey),
+      },
     });
+
+    // Provision Business Profile, 18 dedicated AI Agents, and optional per-business AI API Key
+    if (process.env.NODE_ENV !== "test") {
+      try {
+        const [{ KnowledgeService }, { AgentService }] = await Promise.all([
+          import("@/modules/knowledge/service"),
+          import("@/modules/agents/service"),
+        ]);
+        const kbService = new KnowledgeService();
+        const agentService = new AgentService();
+
+        await kbService
+          .upsertBrand(
+            actor,
+            workspace.id,
+            {
+              name: workspace.name,
+              tagline: "",
+              industry: input.industry?.trim() || "",
+              websiteUrl:
+                input.websiteUrl && input.websiteUrl.trim().startsWith("http")
+                  ? input.websiteUrl.trim()
+                  : null,
+              description: "",
+              usp: "",
+              brandVoice: "",
+              brandGuidelines: {
+                tone: "Chuyên nghiệp, thực tế, dễ hiểu",
+                vocabularyDo: [],
+                vocabularyDont: [],
+                writingRules: [],
+                complianceNotes: "",
+              },
+              salesPolicy: "",
+              customerCarePolicy: "",
+            },
+            correlationId,
+          )
+          .catch(() => {});
+
+        await agentService
+          .seedDefault18Agents(actor, workspace.id, correlationId)
+          .catch(() => {});
+
+        if (input.aiProvider?.apiKey) {
+          const defaultModelMap: Record<string, string> = {
+            gemini: "gemini-2.5-flash",
+            openai: "gpt-4o-mini",
+            anthropic: "claude-3-5-sonnet-latest",
+          };
+          const displayNameMap: Record<string, string> = {
+            gemini: "Google Gemini (Riêng DN)",
+            openai: "OpenAI (Riêng DN)",
+            anthropic: "Anthropic Claude (Riêng DN)",
+          };
+          await agentService.upsertProvider(
+            actor,
+            workspace.id,
+            {
+              provider: input.aiProvider.provider,
+              displayName:
+                displayNameMap[input.aiProvider.provider] ??
+                input.aiProvider.provider,
+              apiKey: input.aiProvider.apiKey,
+              defaultModel:
+                input.aiProvider.defaultModel ||
+                defaultModelMap[input.aiProvider.provider] ||
+                "gemini-2.5-flash",
+              status: "active",
+            },
+            correlationId,
+          );
+        }
+      } catch {
+        // Non-fatal: workspace itself is already created and usable
+      }
+    }
 
     return workspace;
   }
@@ -216,6 +310,220 @@ export class WorkspaceService {
         roleSlug: removed.roleSlug,
       },
     });
+  }
+
+  async provisionMember(
+    actor: UserActor,
+    actorRoleSlug: string,
+    workspaceId: string,
+    input: ProvisionWorkspaceMemberInput,
+    correlationId: string,
+  ) {
+    if (!canManageTargetRole(actorRoleSlug, input.roleSlug)) {
+      throw new ForbiddenError(
+        `Vai trò '${actorRoleSlug}' không được phép tạo tài khoản với vai trò '${input.roleSlug}'.`,
+      );
+    }
+
+    await this.repo.ensureSystemRoles();
+    const existingUser = await this.repo.findUserByEmail(input.email);
+    if (existingUser) {
+      throw new ConflictError(
+        "Email này đã tồn tại tài khoản. Hãy dùng mục 'Thêm thành viên theo Email' để thêm vào workspace.",
+      );
+    }
+
+    const role = await this.repo.findRoleBySlug(workspaceId, input.roleSlug);
+    if (!role) {
+      throw new NotFoundError(`Vai trò '${input.roleSlug}' không tồn tại.`);
+    }
+
+    const passwordHash = await hashPassword(input.password);
+    const { user, member } = await this.repo.provisionUserAndMember({
+      workspaceId,
+      name: input.name,
+      email: input.email,
+      passwordHash,
+      roleId: role.id,
+    });
+
+    await this.audit({
+      workspaceId,
+      actorType: "user",
+      actorId: actor.userId,
+      action: "member.provisioned",
+      resourceType: "workspace_member",
+      resourceId: member.id,
+      correlationId,
+      ipAddress: actor.ipAddress,
+      metadata: { targetEmail: user.email, roleSlug: role.slug },
+    });
+
+    return {
+      memberId: member.id,
+      userId: user.id,
+      name: user.name,
+      email: user.email,
+      roleSlug: role.slug,
+      roleName: role.name,
+      status: member.status,
+      joinedAt: member.joinedAt,
+    };
+  }
+
+  async updateMemberRole(
+    actor: UserActor,
+    actorRoleSlug: string,
+    workspaceId: string,
+    memberId: string,
+    roleSlug: string,
+    correlationId: string,
+  ) {
+    await this.repo.ensureSystemRoles();
+    const role = await this.repo.findRoleBySlug(workspaceId, roleSlug);
+    if (!role) {
+      throw new NotFoundError(`Vai trò '${roleSlug}' không tồn tại.`);
+    }
+
+    const updated = await this.repo.updateMemberRoleAtomically(
+      workspaceId,
+      memberId,
+      role.id,
+      role.slug,
+      (currentRoleSlug, nextRoleSlug) => {
+        if (!canManageTargetRole(actorRoleSlug, currentRoleSlug)) {
+          throw new ForbiddenError(
+            `Vai trò '${actorRoleSlug}' không được phép thay đổi quyền của '${currentRoleSlug}'.`,
+          );
+        }
+        if (!canManageTargetRole(actorRoleSlug, nextRoleSlug)) {
+          throw new ForbiddenError(
+            `Vai trò '${actorRoleSlug}' không được phép gán vai trò '${nextRoleSlug}'.`,
+          );
+        }
+      },
+    );
+
+    await this.audit({
+      workspaceId,
+      actorType: "user",
+      actorId: actor.userId,
+      action: "member.role_updated",
+      resourceType: "workspace_member",
+      resourceId: memberId,
+      correlationId,
+      ipAddress: actor.ipAddress,
+      metadata: {
+        targetUserId: updated.userId,
+        previousRoleSlug: updated.previousRoleSlug,
+        roleSlug: updated.roleSlug,
+      },
+    });
+
+    return {
+      memberId,
+      roleSlug: role.slug,
+      roleName: role.name,
+    };
+  }
+
+  async createInviteLink(
+    actor: UserActor,
+    actorRoleSlug: string,
+    workspaceId: string,
+    input: CreateInviteLinkInput,
+    correlationId: string,
+  ) {
+    if (!canManageTargetRole(actorRoleSlug, input.roleSlug)) {
+      throw new ForbiddenError(
+        `Vai trò '${actorRoleSlug}' không được phép tạo link mời vai trò '${input.roleSlug}'.`,
+      );
+    }
+
+    const ws = await this.repo.findWorkspaceById(workspaceId);
+    if (!ws) {
+      throw new NotFoundError("Không tìm thấy workspace.");
+    }
+
+    const token = createSignedInviteToken({
+      workspaceId: ws.id,
+      workspaceName: ws.name,
+      roleSlug: input.roleSlug,
+      invitedByUserId: actor.userId,
+      expiresInHours: input.expiresInHours,
+    });
+
+    await this.audit({
+      workspaceId,
+      actorType: "user",
+      actorId: actor.userId,
+      action: "member.invite_created",
+      resourceType: "workspace",
+      resourceId: ws.id,
+      correlationId,
+      ipAddress: actor.ipAddress,
+      metadata: { roleSlug: input.roleSlug, expiresInHours: input.expiresInHours },
+    });
+
+    return {
+      token,
+      invitePath: `/register?invite=${encodeURIComponent(token)}`,
+      roleSlug: input.roleSlug,
+      expiresInHours: input.expiresInHours,
+    };
+  }
+
+  async acceptInvite(
+    actor: UserActor,
+    token: string,
+    correlationId: string,
+  ) {
+    const payload = verifySignedInviteToken(token);
+    const ws = await this.repo.findWorkspaceById(payload.workspaceId);
+    if (!ws) {
+      throw new NotFoundError("Workspace trong liên kết mời không còn tồn tại.");
+    }
+
+    await this.repo.ensureSystemRoles();
+    const existing = await this.repo.findAnyMembership(
+      ws.id,
+      actor.userId,
+    );
+    if (existing) {
+      return {
+        alreadyMember: true,
+        workspaceId: ws.id,
+        workspaceName: ws.name,
+        roleSlug: payload.roleSlug,
+      };
+    }
+
+    const role = await this.repo.findRoleBySlug(ws.id, payload.roleSlug);
+    if (!role) {
+      throw new NotFoundError(`Vai trò '${payload.roleSlug}' không tồn tại.`);
+    }
+
+    const member = await this.repo.addMember(ws.id, actor.userId, role.id);
+
+    await this.audit({
+      workspaceId: ws.id,
+      actorType: "user",
+      actorId: actor.userId,
+      action: "member.invite_accepted",
+      resourceType: "workspace_member",
+      resourceId: member.id,
+      correlationId,
+      ipAddress: actor.ipAddress,
+      metadata: { roleSlug: role.slug },
+    });
+
+    return {
+      alreadyMember: false,
+      workspaceId: ws.id,
+      workspaceName: ws.name,
+      roleSlug: role.slug,
+      roleName: role.name,
+    };
   }
 
   async listServiceAccounts(

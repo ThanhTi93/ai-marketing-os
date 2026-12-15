@@ -379,6 +379,97 @@ export function PublishingPanel({
     }
   }
 
+  const [checkingLiveIds, setCheckingLiveIds] = React.useState<Set<string>>(
+    () => new Set(),
+  );
+  const [deletingJobId, setDeletingJobId] = React.useState<string | null>(null);
+
+  async function handleDeleteJob(job: PublishingJobRow) {
+    if (deletingJobId) return;
+    if (
+      !window.confirm(
+        `Xóa dòng lịch sử xuất bản "${job.contentTitle}" khỏi Hàng đợi Xuất bản? (Không xóa bài viết trên Website thật)`,
+      )
+    ) {
+      return;
+    }
+    setDeletingJobId(job.id);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch(
+        `/api/v1/workspaces/${workspaceId}/publishing/jobs/${job.id}`,
+        { method: "DELETE" },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        error?: { message?: string };
+      } | null;
+      if (!res.ok) {
+        setError(json?.error?.message ?? "Không thể xóa dòng lịch sử này.");
+        return;
+      }
+      setJobs((prev) => prev.filter((j) => j.id !== job.id));
+      setSuccess(`🗑️ Đã xóa dòng lịch sử xuất bản "${job.contentTitle}".`);
+      router.refresh();
+    } catch {
+      setError("Lỗi kết nối khi xóa dòng lịch sử xuất bản.");
+    } finally {
+      setDeletingJobId(null);
+    }
+  }
+  const [liveStatusByJobId, setLiveStatusByJobId] = React.useState<
+    Record<
+      string,
+      { state: "live" | "deleted" | "error" | "unreachable"; httpStatus: number }
+    >
+  >({});
+
+  async function handleCheckLiveUrl(job: PublishingJobRow) {
+    if (!job.externalPostUrl || checkingLiveIds.has(job.id)) return;
+    setCheckingLiveIds((prev) => new Set(prev).add(job.id));
+    try {
+      const res = await fetch(
+        `/api/v1/workspaces/${workspaceId}/publishing/jobs/${job.id}/check-live`,
+        { method: "POST" },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        data?: {
+          state: "live" | "deleted" | "error" | "unreachable";
+          httpStatus: number;
+        };
+      } | null;
+      if (res.ok && json?.data) {
+        setLiveStatusByJobId((prev) => ({
+          ...prev,
+          [job.id]: {
+            state: json.data!.state,
+            httpStatus: json.data!.httpStatus,
+          },
+        }));
+      }
+    } catch {
+      // ignore
+    } finally {
+      setCheckingLiveIds((prev) => {
+        const next = new Set(prev);
+        next.delete(job.id);
+        return next;
+      });
+    }
+  }
+
+  async function handleCheckAllLiveUrls() {
+    const checkable = jobs
+      .filter(
+        (j) =>
+          j.status === "published" &&
+          j.externalPostUrl &&
+          /^https:\/\//i.test(j.externalPostUrl),
+      )
+      .slice(0, 12);
+    await Promise.all(checkable.map((j) => handleCheckLiveUrl(j)));
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -552,8 +643,31 @@ export function PublishingPanel({
       )}
 
       <Card>
-        <CardHeader>
+        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
           <CardTitle className="text-base">Lịch sử Hàng đợi Xuất bản</CardTitle>
+          {jobs.some(
+            (j) =>
+              j.status === "published" &&
+              j.externalPostUrl &&
+              /^https:\/\//i.test(j.externalPostUrl),
+          ) && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={checkingLiveIds.size > 0}
+              onClick={() => void handleCheckAllLiveUrls()}
+            >
+              {checkingLiveIds.size > 0 ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  Đang kiểm tra link...
+                </>
+              ) : (
+                "🔍 Kiểm tra link live"
+              )}
+            </Button>
+          )}
         </CardHeader>
         <CardContent>
           {jobs.length === 0 ? (
@@ -597,6 +711,48 @@ export function PublishingPanel({
                         >
                           {sb.label}
                         </Badge>
+                        {liveStatusByJobId[job.id]?.state === "deleted" && (
+                          <Badge
+                            variant="destructive"
+                            className="shrink-0 whitespace-nowrap"
+                          >
+                            ⚠️ Đã bị xóa trên Website (HTTP{" "}
+                            {liveStatusByJobId[job.id]?.httpStatus})
+                          </Badge>
+                        )}
+                        {liveStatusByJobId[job.id]?.state === "live" && (
+                          <Badge
+                            variant="success"
+                            className="shrink-0 whitespace-nowrap"
+                          >
+                            ✅ Đang hiển thị live
+                          </Badge>
+                        )}
+                        {(liveStatusByJobId[job.id]?.state === "error" ||
+                          liveStatusByJobId[job.id]?.state === "unreachable") && (
+                          <Badge
+                            variant="warning"
+                            className="shrink-0 whitespace-nowrap"
+                          >
+                            ⚠️ Không kiểm tra được link
+                          </Badge>
+                        )}
+                        {canPublish && job.status !== "publishing" && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={deletingJobId === job.id}
+                            onClick={() => void handleDeleteJob(job)}
+                            className="h-6 px-2 text-xs text-muted-foreground hover:text-destructive"
+                          >
+                            {deletingJobId === job.id ? (
+                              <Loader2 className="h-3 w-3 animate-spin" />
+                            ) : (
+                              "🗑️ Xóa"
+                            )}
+                          </Button>
+                        )}
                       </div>
                     </div>
 
@@ -611,17 +767,37 @@ export function PublishingPanel({
                       )}
                       {job.externalPostUrl &&
                         (/^https:\/\//i.test(job.externalPostUrl) ? (
-                          <a
-                            href={job.externalPostUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1 text-primary hover:underline"
-                          >
-                            Mở bài đăng <ExternalLink className="h-3 w-3" />
-                          </a>
+                          <>
+                            <a
+                              href={job.externalPostUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-primary hover:underline"
+                            >
+                              Mở bài đăng <ExternalLink className="h-3 w-3" />
+                            </a>
+                            <button
+                              type="button"
+                              disabled={checkingLiveIds.has(job.id)}
+                              onClick={() => void handleCheckLiveUrl(job)}
+                              className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground hover:text-foreground"
+                            >
+                              {checkingLiveIds.has(job.id)
+                                ? "Đang check..."
+                                : "🔍 Kiểm tra live"}
+                            </button>
+                          </>
                         ) : (
                           <code>{job.externalPostUrl}</code>
                         ))}
+                      {liveStatusByJobId[job.id]?.state === "deleted" && (
+                        <Link
+                          href={`/content-studio?selected=${job.contentItemId}`}
+                          className="font-semibold text-amber-600 hover:underline dark:text-amber-400"
+                        >
+                          📋 Mở Studio để nhân bản & đăng lại →
+                        </Link>
+                      )}
                     </div>
 
                     {job.lastError && (

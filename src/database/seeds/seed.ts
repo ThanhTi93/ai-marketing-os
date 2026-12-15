@@ -218,7 +218,7 @@ async function seed() {
             allowedTools: [...bp.allowedTools],
             permissions: [...bp.permissions],
             evaluationCriteria: [...bp.evaluationCriteria],
-            maxExecutionTimeMs: 30_000,
+            maxExecutionTimeMs: 90_000,
             maxTokenBudget: bp.maxTokenBudget,
             maxCostBudgetUsd: bp.maxCostBudgetUsd,
             status: "active",

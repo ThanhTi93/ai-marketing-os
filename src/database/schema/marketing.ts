@@ -24,11 +24,42 @@ export interface ResearchSourceItem {
   verified: boolean;
 }
 
+export interface ContentVisualBrief {
+  agentSlug: "visual-designer" | "thumbnail-designer";
+  agentName: string;
+  decisionSummary: string;
+  summary: string;
+  keyPoints: string[];
+  recommendedActions: Array<{
+    priority: "high" | "medium" | "low";
+    action: string;
+    expectedOutcome: string;
+  }>;
+  executionId?: string;
+  imageUrl?: string;
+  imageSource?: "ai_imagen" | "brand_compositor";
+  imagePrompt?: string;
+  imageNote?: string;
+}
+
+export interface ContentCmsUpdateTarget {
+  integrationId: string;
+  collection: string;
+  action?: "create" | "update";
+  targetId?: string | number;
+  slug?: string;
+  siteName?: string;
+  proposedData?: Record<string, unknown>;
+}
+
 export interface ContentSeoMeta {
   primaryKeyword?: string;
   metaTitle?: string;
   metaDescription?: string;
   slug?: string;
+  category?: string;
+  visualBrief?: ContentVisualBrief;
+  cmsUpdateTarget?: ContentCmsUpdateTarget;
 }
 
 export interface QualityCriteriaScores {

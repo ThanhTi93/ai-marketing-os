@@ -16,6 +16,7 @@ import {
   Sparkles,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,6 +31,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDateTime, zonedLocalDateTimeToIso } from "@/lib/utils";
+import { CmsMediaUploader } from "@/components/shared/cms-media-uploader";
 
 export interface ContentItemSummary {
   id: string;
@@ -61,6 +63,32 @@ export interface ContentVersionItem {
     metaTitle?: string;
     metaDescription?: string;
     slug?: string;
+    cmsUpdateTarget?: {
+      integrationId: string;
+      collection: string;
+      action?: "create" | "update";
+      targetId?: string | number;
+      slug?: string;
+      siteName?: string;
+      proposedData?: Record<string, unknown>;
+    };
+    visualBrief?: {
+      agentSlug: "visual-designer" | "thumbnail-designer";
+      agentName: string;
+      decisionSummary: string;
+      summary: string;
+      keyPoints: string[];
+      recommendedActions: Array<{
+        priority: "high" | "medium" | "low";
+        action: string;
+        expectedOutcome: string;
+      }>;
+      executionId?: string;
+      imageUrl?: string;
+      imageSource?: "ai_imagen" | "brand_compositor";
+      imagePrompt?: string;
+      imageNote?: string;
+    };
   };
   changeSummary: string;
   createdByType: string;
@@ -193,9 +221,214 @@ export function ContentStudioPanel({
   const [activeTab, setActiveTab] = React.useState<
     "editor" | "preview" | "quality" | "approval"
   >("editor");
-  const [previewChannel, setPreviewChannel] = React.useState<
-    "facebook" | "tiktok" | "website"
-  >("facebook");
+  const [renderedVideos, setRenderedVideos] = React.useState<
+    Record<string, { id: string; videoUrl: string; durationSec?: number }>
+  >({});
+  const [workspaceVideos, setWorkspaceVideos] = React.useState<
+    Array<{ id: string; title: string; videoUrl: string; durationSec?: number }>
+  >([]);
+  const [brandPhotoUrls, setBrandPhotoUrls] = React.useState<string[]>([]);
+  const [brokenBrandPhotoUrls, setBrokenBrandPhotoUrls] = React.useState<
+    Record<string, boolean>
+  >({});
+  const [brandPhotoIndex, setBrandPhotoIndex] = React.useState(0);
+  const [renderingVideo, setRenderingVideo] = React.useState(false);
+  const [generatingImage, setGeneratingImage] = React.useState(false);
+
+  async function handleGeneratePostImage(contentId: string) {
+    setGeneratingImage(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch(
+        `/api/v1/workspaces/${workspaceId}/contents/${contentId}/generate-image`,
+        { method: "POST" },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        error?: { message?: string };
+      } | null;
+      if (!res.ok) {
+        setError(json?.error?.message ?? "Không thể tạo hình ảnh bài viết.");
+        return;
+      }
+      await loadDetail(contentId);
+      setSuccess("Đã tạo và đính kèm ảnh thiết kế vào bài viết.");
+    } catch {
+      setError("Lỗi kết nối khi tạo hình ảnh.");
+    } finally {
+      setGeneratingImage(false);
+    }
+  }
+
+  React.useEffect(() => {
+    let active = true;
+    Promise.all([
+      fetch(`/api/v1/workspaces/${workspaceId}/videos`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+      fetch(`/api/v1/workspaces/${workspaceId}/brand-media`, {
+        cache: "no-store",
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .catch(() => null),
+    ]).then(([vidJson, mediaJson]) => {
+      if (!active) return;
+      const videos = (
+        vidJson as {
+          data?: {
+            videos?: Array<{
+              id: string;
+              title: string;
+              videoUrl: string;
+              durationSec?: number;
+            }>;
+          };
+        } | null
+      )?.data?.videos;
+      if (Array.isArray(videos)) {
+        setWorkspaceVideos(videos);
+      }
+      const urls = (mediaJson as { data?: { urls?: string[] } } | null)?.data
+        ?.urls;
+      if (Array.isArray(urls)) {
+        setBrandPhotoUrls(urls);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [workspaceId]);
+
+  function parseScenesFromScript(
+    bodyText: string,
+    hookText: string,
+    ctaText: string,
+    titleText: string,
+  ) {
+    const blocks = bodyText
+      .split(/\n(?=\[?Cảnh\s+\d+)/i)
+      .map((b) => b.trim())
+      .filter((b) => b.length > 0 && !b.startsWith("[TRẠNG THÁI"));
+
+    const parsed = blocks
+      .map((block, idx) => {
+        const durMatch = /(\d+)\s*s/i.exec(block);
+        const visualMatch = /(?:Hình ảnh|Góc quay)\s*:\s*([^\n]+)/i.exec(block);
+        const dialogueMatch = /Lời thoại\s*:\s*([^\n]+)/i.exec(block);
+        const textMatch = /(?:Chữ nổi|Text màn hình)\s*:\s*([^\n]+)/i.exec(block);
+        const dialogue =
+          (dialogueMatch?.[1] ?? block.replace(/\[?Cảnh\s+\d+[^\n]*/i, ""))
+            .replace(/\s+/g, " ")
+            .trim()
+            .slice(0, 450);
+        return {
+          sceneNumber: idx + 1,
+          durationSec: Math.min(12, Math.max(3, Number(durMatch?.[1] ?? 5))),
+          visualShot: (visualMatch?.[1] ?? `Cảnh ${idx + 1}`).trim().slice(0, 350),
+          dialogue: dialogue.length >= 2 ? dialogue : titleText.slice(0, 120),
+          onScreenText: (textMatch?.[1] ?? dialogue).trim().slice(0, 120),
+          imageUrl: "",
+        };
+      })
+      .filter((s) => s.dialogue.length >= 2);
+
+    if (parsed.length >= 2) return parsed.slice(0, 8);
+
+    const fallbackHook = (hookText || titleText || "Bí quyết thực chiến hôm nay").slice(0, 420);
+    const fallbackMid = (bodyText.replace(/\s+/g, " ").trim() || titleText).slice(0, 420);
+    const fallbackCta = (ctaText || "Nhắn tin ngay để nhận tư vấn miễn phí!").slice(0, 420);
+    return [
+      {
+        sceneNumber: 1,
+        durationSec: 4,
+        visualShot: "Hook 3 giây đầu",
+        dialogue: fallbackHook,
+        onScreenText: fallbackHook.slice(0, 90),
+        imageUrl: "",
+      },
+      {
+        sceneNumber: 2,
+        durationSec: 6,
+        visualShot: "Nội dung chính",
+        dialogue: fallbackMid,
+        onScreenText: titleText.slice(0, 90),
+        imageUrl: "",
+      },
+      {
+        sceneNumber: 3,
+        durationSec: 4,
+        visualShot: "Chốt CTA",
+        dialogue: fallbackCta,
+        onScreenText: fallbackCta.slice(0, 90),
+        imageUrl: "",
+      },
+    ];
+  }
+
+  async function handleRenderVideoHere() {
+    if (!detail || renderingVideo) return;
+    setRenderingVideo(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const scenes = parseScenesFromScript(
+        editBody,
+        editHook,
+        editCta,
+        editTitle || detail.item.title,
+      );
+      const tags = editHashtags
+        .split(/[,\s]+/)
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((t) => (t.startsWith("#") ? t : `#${t}`))
+        .slice(0, 10);
+
+      const res = await fetch(`/api/v1/workspaces/${workspaceId}/videos/render`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: (editTitle || detail.item.title).slice(0, 140),
+          platform: "tiktok",
+          voiceId: "vi-VN-HoaiMyNeural",
+          bgMusicEnabled: true,
+          brandName: "AI Marketing OS",
+          hookFirst3Seconds: (editHook || editTitle).slice(0, 200),
+          caption: `${editTitle}\n\n${editHook}`.slice(0, 1200),
+          hashtags: tags.length > 0 ? tags : ["#tiktok", "#reels"],
+          cta: editCta.slice(0, 180),
+          scenes,
+        }),
+      });
+      const json = (await res.json()) as {
+        data?: { video?: { id: string; videoUrl: string; durationSec?: number } };
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.data?.video) {
+        setError(json.error?.message ?? "Không thể dựng video .MP4 lúc này.");
+        return;
+      }
+      const vid = json.data.video;
+      const vidRecord = {
+        id: vid.id,
+        title: (editTitle || detail.item.title).slice(0, 140),
+        videoUrl: vid.videoUrl,
+        durationSec: vid.durationSec,
+      };
+      setRenderedVideos((prev) => ({
+        ...prev,
+        [detail.item.id]: vidRecord,
+      }));
+      setWorkspaceVideos((prev) => [vidRecord, ...prev]);
+      setSuccess(
+        `🎬 Đã dựng xong Video .MP4 9:16 (${vid.durationSec ?? "?"}s) có giọng đọc tiếng Việt & phụ đề CapCut! Bạn có thể bấm Play xem ngay bên dưới.`,
+      );
+    } catch {
+      setError("Lỗi kết nối khi dựng Video .MP4.");
+    } finally {
+      setRenderingVideo(false);
+    }
+  }
 
   // Editor state synced with latest version
   const [editTitle, setEditTitle] = React.useState("");
@@ -257,10 +490,6 @@ export function ContentStudioPanel({
           setEditHashtags(latest.hashtags.join(", "));
           setEditChangeSummary("");
         }
-        const ch = json.data.item.channel;
-        setPreviewChannel(
-          ch === "tiktok" ? "tiktok" : ch === "website" || ch === "landing_page" ? "website" : "facebook",
-        );
       } catch (err) {
         if (err instanceof DOMException && err.name === "AbortError") return;
         if (reqSeq !== detailSeqRef.current) return;
@@ -516,6 +745,390 @@ export function ContentStudioPanel({
     }
   }
 
+  const [deletingId, setDeletingId] = React.useState<string | null>(null);
+  const [duplicating, setDuplicating] = React.useState(false);
+
+  async function handleDuplicateAsDraft() {
+    if (!detail || duplicating) return;
+    const latestVer = detail.versions[0];
+    if (!latestVer) return;
+    setDuplicating(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const prevMeta = latestVer.seoMeta ?? {};
+      const nextSeoMeta: Record<string, unknown> = { ...prevMeta };
+      // If duplicating a CMS record (or deleted blog post), strip targetId so it creates a fresh record instead of PATCHing a deleted ID
+      if (prevMeta.cmsUpdateTarget) {
+        const col = prevMeta.cmsUpdateTarget.collection?.trim().toLowerCase();
+        if (col && !["blog_posts", "posts", "news"].includes(col)) {
+          nextSeoMeta.cmsUpdateTarget = {
+            integrationId: prevMeta.cmsUpdateTarget.integrationId,
+            collection: col,
+            action: "create",
+            siteName: prevMeta.cmsUpdateTarget.siteName,
+            proposedData: prevMeta.cmsUpdateTarget.proposedData,
+          };
+        } else {
+          delete nextSeoMeta.cmsUpdateTarget;
+        }
+      }
+
+      const res = await fetch(`/api/v1/workspaces/${workspaceId}/contents`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          mode: "manual",
+          channel: detail.item.channel,
+          campaignId: detail.item.campaignId ?? undefined,
+          title: latestVer.title,
+          hook: latestVer.hook,
+          body: latestVer.body,
+          cta: latestVer.cta,
+          hashtags: latestVer.hashtags,
+          seoMeta: nextSeoMeta,
+        }),
+      });
+      const json = (await res.json().catch(() => null)) as {
+        data?: { item: ContentItemSummary };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !json?.data?.item) {
+        setError(json?.error?.message ?? "Không thể nhân bản bài viết.");
+        return;
+      }
+      const newItem = json.data.item;
+      setContents((prev) => [newItem, ...prev]);
+      setSelectedId(newItem.id);
+      setActiveTab("editor");
+      setSuccess(
+        `📋 Đã nhân bản thành bản nháp mới "${newItem.title}" — bạn có thể chạy Quality Gate, duyệt và đăng lại ngay!`,
+      );
+      router.refresh();
+    } catch {
+      setError("Lỗi kết nối khi nhân bản bài viết.");
+    } finally {
+      setDuplicating(false);
+    }
+  }
+  const [cleaningRejected, setCleaningRejected] = React.useState(false);
+  const [publishingWebsiteNow, setPublishingWebsiteNow] = React.useState(false);
+  const [websiteThumbnailUrl, setWebsiteThumbnailUrl] = React.useState("");
+  const [uploadingThumbnail, setUploadingThumbnail] = React.useState(false);
+  const [applyWebsiteLogo, setApplyWebsiteLogo] = React.useState(true);
+  const [copiedGeminiPrompt, setCopiedGeminiPrompt] = React.useState(false);
+  const [cmsExtraMediaFields, setCmsExtraMediaFields] = React.useState<
+    Record<string, unknown>
+  >({});
+  const [hasCmsMediaSchema, setHasCmsMediaSchema] = React.useState(false);
+  const [uploadedThumbInfo, setUploadedThumbInfo] = React.useState<{
+    previewUrl: string;
+    dataUri: string;
+    sizeKb: number;
+    logoApplied: boolean;
+  } | null>(null);
+
+  function buildGeminiSeoImagePrompt(): string {
+    if (!detail) return "";
+    const latestVer = detail.versions[0];
+    const existing = latestVer?.seoMeta?.visualBrief?.imagePrompt?.trim();
+    const baseScene = existing
+      ? existing.replace(/strictly no text.*$/i, "").trim()
+      : `Photorealistic modern editorial photography illustrating "${detail.item.title}"${latestVer?.hook ? ` — ${latestVer.hook.slice(0, 160)}` : ""}, bright natural lighting, realistic Vietnamese workspace/environment, DSLR 35mm shallow depth of field.`;
+    return [
+      `Create a high-converting Website Blog Hero Thumbnail (16:9 landscape aspect ratio, 1200x675px, clean web-optimized composition for lightweight WebP SEO export).`,
+      `Scene: ${baseScene}`,
+      `Composition rules: Keep the top-left corner clean and uncluttered (reserved space for official brand logo overlay). Balanced contrast, sharp focal point, modern premium tech/editorial color palette.`,
+      `Strictly NO text, NO words, NO letters, NO fake logos, NO watermarks inside the generated image.`,
+    ].join("\n");
+  }
+
+  async function handleCopyGeminiImagePrompt() {
+    const prompt = buildGeminiSeoImagePrompt();
+    if (!prompt) return;
+    try {
+      await navigator.clipboard.writeText(prompt);
+      setCopiedGeminiPrompt(true);
+      setTimeout(() => setCopiedGeminiPrompt(false), 3000);
+    } catch {
+      setError("Trình duyệt không cho phép copy tự động — vui lòng thử lại.");
+    }
+  }
+
+  async function handleGenerateAiWebsiteThumbnail() {
+    if (!detail || uploadingThumbnail) return;
+    setUploadingThumbnail(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const latestVer = detail.versions[0];
+      const res = await fetch(
+        `/api/v1/workspaces/${workspaceId}/contents/${detail.item.id}/upload-thumbnail`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: latestVer?.title ?? detail.item.title,
+            hook: latestVer?.hook ?? "",
+            body: latestVer?.body ?? "",
+            cta: latestVer?.cta ?? "",
+            visualPrompt: latestVer?.seoMeta?.visualBrief?.imagePrompt ?? "",
+            applyLogo: applyWebsiteLogo,
+          }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        data?: {
+          imageUrl: string;
+          dataUri: string;
+          sizeKb: number;
+          logoApplied: boolean;
+          imageNote?: string;
+        };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !json?.data) {
+        setError(json?.error?.message ?? "AI chưa thể tạo ảnh bìa lúc này.");
+        return;
+      }
+      setUploadedThumbInfo({
+        previewUrl: json.data.imageUrl,
+        dataUri: json.data.dataUri,
+        sizeKb: json.data.sizeKb,
+        logoApplied: json.data.logoApplied,
+      });
+      setWebsiteThumbnailUrl("");
+      setSuccess(
+        `✨ ${json.data.imageNote ?? "AI đã tạo xong ảnh bìa WebP"} (${json.data.sizeKb} KB · 1200×675) — bấm Đăng/Cập nhật ngay!`,
+      );
+    } catch {
+      setError("Lỗi kết nối khi gọi AI tạo ảnh bìa.");
+    } finally {
+      setUploadingThumbnail(false);
+    }
+  }
+
+  async function handleUploadWebsiteThumbnail(
+    e: React.ChangeEvent<HTMLInputElement>,
+  ) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file || !detail || uploadingThumbnail) return;
+    setUploadingThumbnail(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("applyLogo", applyWebsiteLogo ? "true" : "false");
+      const res = await fetch(
+        `/api/v1/workspaces/${workspaceId}/contents/${detail.item.id}/upload-thumbnail`,
+        {
+          method: "POST",
+          body: formData,
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        data?: {
+          imageUrl: string;
+          dataUri: string;
+          sizeKb: number;
+          logoApplied: boolean;
+        };
+        error?: { message?: string };
+      } | null;
+      if (!res.ok || !json?.data) {
+        setError(json?.error?.message ?? "Không thể tải và nén ảnh bìa.");
+        return;
+      }
+      setUploadedThumbInfo({
+        previewUrl: json.data.imageUrl,
+        dataUri: json.data.dataUri,
+        sizeKb: json.data.sizeKb,
+        logoApplied: json.data.logoApplied,
+      });
+      setWebsiteThumbnailUrl("");
+      setSuccess(
+        `✅ Đã tối ưu ảnh bìa chuẩn SEO WebP (${json.data.sizeKb} KB · 1200×675${json.data.logoApplied ? " · Đã gắn Logo Website" : ""}) — sẵn sàng xuất bản!`,
+      );
+    } catch {
+      setError("Lỗi kết nối khi tải ảnh bìa lên.");
+    } finally {
+      setUploadingThumbnail(false);
+    }
+  }
+
+  async function handlePublishWebsiteNow() {
+    if (!detail || publishingWebsiteNow) return;
+    setPublishingWebsiteNow(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const latestVer = detail.versions[0];
+      const updateTarget = latestVer?.seoMeta?.cmsUpdateTarget;
+      let integrationId = updateTarget?.integrationId ?? "";
+
+      if (!integrationId) {
+        const listRes = await fetch(
+          `/api/v1/workspaces/${workspaceId}/integrations`,
+          { cache: "no-store" },
+        );
+        const listJson = (await listRes.json().catch(() => null)) as {
+          data?: {
+            integrations?: Array<{
+              id: string;
+              platform: string;
+              status: string;
+            }>;
+          };
+        } | null;
+        const cmsInt = listJson?.data?.integrations?.find(
+          (i) => i.platform === "website_cms" && i.status === "active",
+        );
+        integrationId = cmsInt?.id ?? "";
+      }
+
+      if (!integrationId) {
+        setError(
+          "Chưa tìm thấy kết nối Website CMS đang hoạt động. Vui lòng kiểm tra mục Kênh & Xuất bản.",
+        );
+        return;
+      }
+
+      const trimmedThumb = websiteThumbnailUrl.trim();
+      if (trimmedThumb && !/^https:\/\//i.test(trimmedThumb)) {
+        setError("Link ảnh đại diện (Thumbnail) phải bắt đầu bằng https://");
+        return;
+      }
+      const resolvedMediaUrl = uploadedThumbInfo?.dataUri || trimmedThumb || "";
+      const cleanExtraFields: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(cmsExtraMediaFields)) {
+        if (typeof v === "string" && v.trim()) {
+          cleanExtraFields[k] = v.trim();
+        } else if (Array.isArray(v) && v.length > 0) {
+          cleanExtraFields[k] = v;
+        }
+      }
+
+      const res = await fetch(
+        `/api/v1/workspaces/${workspaceId}/publishing/jobs`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            contentItemId: detail.item.id,
+            integrationId,
+            confirmLivePublish: true,
+            ...(resolvedMediaUrl ? { mediaUrl: resolvedMediaUrl } : {}),
+            ...(Object.keys(cleanExtraFields).length > 0
+              ? { extraCmsFields: cleanExtraFields }
+              : {}),
+          }),
+        },
+      );
+      const json = (await res.json().catch(() => null)) as {
+        data?: {
+          job?: {
+            status?: string;
+            externalPostUrl?: string | null;
+            errorMessage?: string | null;
+            lastError?: string | null;
+          };
+        };
+        error?: { message?: string };
+      } | null;
+
+      if (!res.ok || !json?.data?.job) {
+        setError(
+          json?.error?.message ?? "Không thể xuất bản/cập nhật lên Website.",
+        );
+        return;
+      }
+      if (json.data.job.status === "failed") {
+        setError(
+          json.data.job.lastError ??
+            json.data.job.errorMessage ??
+            "Website CMS từ chối xuất bản bài viết này.",
+        );
+        return;
+      }
+      const liveUrl = json.data.job.externalPostUrl;
+      setSuccess(
+        updateTarget
+          ? `✅ Đã CẬP NHẬT thành công bản ghi trong '${updateTarget.collection}' lên Website!${liveUrl ? ` (${liveUrl})` : ""}`
+          : `✅ Đã ĐĂNG MỚI thành công lên Website!${liveUrl ? ` (${liveUrl})` : ""}`,
+      );
+      await loadDetail(detail.item.id);
+      router.refresh();
+    } catch {
+      setError("Lỗi kết nối khi đẩy bài viết sang Website CMS.");
+    } finally {
+      setPublishingWebsiteNow(false);
+    }
+  }
+
+  async function handleDeleteContent(contentId: string) {
+    if (deletingId) return;
+    setDeletingId(contentId);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await fetch(
+        `/api/v1/workspaces/${workspaceId}/contents/${contentId}`,
+        { method: "DELETE" },
+      );
+      const json = (await res.json()) as {
+        error?: { message?: string };
+      };
+      if (!res.ok) {
+        setError(json.error?.message ?? "Không thể xóa bài viết.");
+        return;
+      }
+      const remaining = contents.filter((c) => c.id !== contentId);
+      setContents(remaining);
+      if (selectedId === contentId) {
+        setSelectedId(remaining[0]?.id ?? null);
+        if (remaining.length === 0) setDetail(null);
+      }
+      setSuccess("🗑️ Đã xóa bài viết khỏi Content Studio.");
+      router.refresh();
+    } catch {
+      setError("Lỗi kết nối khi xóa bài viết.");
+    } finally {
+      setDeletingId(null);
+    }
+  }
+
+  async function handleCleanupRejectedContents() {
+    const rejectedItems = contents.filter((c) => c.status === "rejected");
+    if (rejectedItems.length === 0 || cleaningRejected) return;
+    setCleaningRejected(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const deletedIds = new Set<string>();
+      for (const item of rejectedItems) {
+        const res = await fetch(
+          `/api/v1/workspaces/${workspaceId}/contents/${item.id}`,
+          { method: "DELETE" },
+        );
+        if (res.ok) deletedIds.add(item.id);
+      }
+      const remaining = contents.filter((c) => !deletedIds.has(c.id));
+      setContents(remaining);
+      if (selectedId && deletedIds.has(selectedId)) {
+        setSelectedId(remaining[0]?.id ?? null);
+        if (remaining.length === 0) setDetail(null);
+      }
+      setSuccess(`🗑️ Đã dọn sạch ${deletedIds.size} bài viết đã từ chối.`);
+      router.refresh();
+    } catch {
+      setError("Lỗi kết nối khi dọn bài đã từ chối.");
+    } finally {
+      setCleaningRejected(false);
+    }
+  }
+
   async function handleQuickSchedule(e: React.FormEvent) {
     e.preventDefault();
     if (!detail || !scheduleDatetime) return;
@@ -748,9 +1361,29 @@ export function ContentStudioPanel({
       <div className="grid gap-6 lg:grid-cols-12">
         {/* Left List */}
         <div className="lg:col-span-4 space-y-2.5">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            Danh sách nội dung ({contents.length})
-          </h2>
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Danh sách nội dung ({contents.length})
+            </h2>
+            {canWrite && contents.some((c) => c.status === "rejected") && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={cleaningRejected}
+                onClick={() => void handleCleanupRejectedContents()}
+                className="h-7 px-2 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+              >
+                {cleaningRejected ? (
+                  <Loader2 className="h-3 w-3 animate-spin" />
+                ) : (
+                  <Trash2 className="h-3 w-3" />
+                )}
+                Dọn bài đã từ chối (
+                {contents.filter((c) => c.status === "rejected").length})
+              </Button>
+            )}
+          </div>
           {contents.length === 0 ? (
             <Card>
               <CardContent className="py-10 text-center text-sm text-muted-foreground">
@@ -831,6 +1464,14 @@ export function ContentStudioPanel({
                     <CardTitle className="text-lg">{detail.item.title}</CardTitle>
                     <CardDescription className="mt-1 flex flex-wrap items-center gap-2">
                       <Badge variant="outline">{detail.item.channel}</Badge>
+                      {detail.versions[0]?.seoMeta?.cmsUpdateTarget && (
+                        <Badge variant="warning">
+                          {detail.versions[0].seoMeta.cmsUpdateTarget.action ===
+                          "create"
+                            ? `➕ Thêm vào Website (${detail.versions[0].seoMeta.cmsUpdateTarget.collection})`
+                            : `✏️ Cập nhật Website (${detail.versions[0].seoMeta.cmsUpdateTarget.collection})`}
+                        </Badge>
+                      )}
                       <Badge
                         variant={
                           (STATUS_META[detail.item.status] ?? { variant: "outline" })
@@ -852,6 +1493,21 @@ export function ContentStudioPanel({
                     </CardDescription>
                   </div>
                   <div className="flex flex-wrap gap-2">
+                    {canWrite && detail.item.status === "published" && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void handleDuplicateAsDraft()}
+                        disabled={duplicating}
+                      >
+                        {duplicating ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          "📋"
+                        )}
+                        Nhân bản thành nháp
+                      </Button>
+                    )}
                     {canReview && (
                       <Button
                         size="sm"
@@ -881,6 +1537,24 @@ export function ContentStudioPanel({
                         )}
                         AI Tự Chỉnh Sửa ({detail.item.revisionCount}/
                         {detail.item.maxRevisions})
+                      </Button>
+                    )}
+                    {canWrite && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        disabled={deletingId === detail.item.id}
+                        onClick={() => void handleDeleteContent(detail.item.id)}
+                        className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                        title="Xóa bài viết này"
+                      >
+                        {deletingId === detail.item.id ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Trash2 className="h-3.5 w-3.5" />
+                        )}
+                        Xóa bài
                       </Button>
                     )}
                   </div>
@@ -1016,36 +1690,89 @@ export function ContentStudioPanel({
                   </div>
                 )}
 
-                {activeTab === "preview" && (
+                {activeTab === "preview" && (() => {
+                  const lockedChannel =
+                    detail.item.channel === "tiktok"
+                      ? "tiktok"
+                      : detail.item.channel === "website" ||
+                          detail.item.channel === "landing_page"
+                        ? "website"
+                        : "facebook";
+                  return (
                   <div className="space-y-4">
-                    <div className="flex gap-2">
-                      {(["facebook", "tiktok", "website"] as const).map((ch) => (
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Badge variant="secondary">
+                        {lockedChannel === "facebook"
+                          ? "📘 Xem trước chuẩn Facebook Feed"
+                          : lockedChannel === "tiktok"
+                            ? "🎬 Xem trước chuẩn Kịch bản Video TikTok / Reels"
+                            : "🌐 Xem trước chuẩn Bài viết Website SEO"}
+                      </Badge>
+                      {lockedChannel === "tiktok" && (
                         <Button
-                          key={ch}
                           size="sm"
-                          variant={previewChannel === ch ? "default" : "outline"}
-                          onClick={() => setPreviewChannel(ch)}
+                          variant="outline"
+                          onClick={() => router.push("/video-studio")}
                         >
-                          {ch === "facebook"
-                            ? "Facebook Feed"
-                            : ch === "tiktok"
-                              ? "TikTok Script"
-                              : "Website Article"}
+                          🎬 Mở Video Studio để dựng .MP4 9:16
                         </Button>
-                      ))}
+                      )}
                     </div>
 
-                    {previewChannel === "facebook" && (
+                    {lockedChannel === "facebook" && (() => {
+                      const activeVisualBrief = detail.versions[0]?.seoMeta?.visualBrief;
+                      const generatedImageUrl = activeVisualBrief?.imageUrl;
+                      const validBrandPhotos = brandPhotoUrls.filter(
+                        (u) => !brokenBrandPhotoUrls[u],
+                      );
+                      const fallbackBrandPhoto =
+                        validBrandPhotos.length > 0
+                          ? validBrandPhotos[brandPhotoIndex % validBrandPhotos.length]
+                          : null;
+
+                      return (
                       <div className="mx-auto max-w-lg rounded-xl border border-border bg-background p-4 shadow-sm space-y-3">
-                        <div className="flex items-center gap-2.5">
-                          <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
-                            AI
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-primary text-xs font-bold text-primary-foreground">
+                              AI
+                            </div>
+                            <div>
+                              <p className="text-sm font-semibold">Trang Thương Hiệu</p>
+                              <p className="text-[11px] text-muted-foreground">
+                                Vừa xong • Công khai
+                              </p>
+                            </div>
                           </div>
-                          <div>
-                            <p className="text-sm font-semibold">Trang Thương Hiệu</p>
-                            <p className="text-[11px] text-muted-foreground">
-                              Vừa xong • Công khai
-                            </p>
+                          <div className="flex items-center gap-1.5">
+                            {!generatedImageUrl && validBrandPhotos.length > 1 && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() =>
+                                  setBrandPhotoIndex(
+                                    (i) => (i + 1) % validBrandPhotos.length,
+                                  )
+                                }
+                              >
+                                🔄 Đổi ảnh ({(brandPhotoIndex % validBrandPhotos.length) + 1}/{validBrandPhotos.length})
+                              </Button>
+                            )}
+                            {canWrite && (
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={generatingImage}
+                                onClick={() => void handleGeneratePostImage(detail.item.id)}
+                              >
+                                {generatingImage
+                                  ? "⏳ Đang tạo ảnh..."
+                                  : generatedImageUrl
+                                    ? "🔄 Tạo lại ảnh"
+                                    : "🎨 Tạo ảnh bỏ vào bài"}
+                              </Button>
+                            )}
                           </div>
                         </div>
                         {editHook && (
@@ -1064,52 +1791,333 @@ export function ContentStudioPanel({
                             {editHashtags}
                           </p>
                         )}
-                      </div>
-                    )}
-
-                    {previewChannel === "tiktok" && (
-                      <div className="mx-auto max-w-sm rounded-2xl border-2 border-zinc-800 bg-zinc-950 p-5 text-zinc-100 space-y-3">
-                        <Badge variant="warning">Kịch bản Video • SCRIPT_ONLY</Badge>
-                        <p className="text-xs uppercase tracking-wider text-zinc-400">
-                          Hook 3 giây đầu
-                        </p>
-                        <p className="text-sm font-bold text-amber-300">
-                          {editHook || editTitle}
-                        </p>
-                        <div className="max-h-72 overflow-y-auto rounded-lg bg-zinc-900 p-3 text-xs whitespace-pre-wrap leading-relaxed">
-                          {editBody}
-                        </div>
-                        {editCta && (
-                          <p className="text-xs font-semibold text-emerald-400">
-                            CTA: {editCta}
-                          </p>
-                        )}
-                        {editHashtags && (
-                          <p className="text-[11px] text-sky-400">{editHashtags}</p>
-                        )}
-                      </div>
-                    )}
-
-                    {previewChannel === "website" && (
-                      <article className="rounded-xl border border-border bg-background p-6 space-y-3">
-                        <h2 className="text-xl font-bold">{editTitle}</h2>
-                        {editHook && (
-                          <p className="text-base font-medium text-muted-foreground">
-                            {editHook}
-                          </p>
-                        )}
-                        <div className="whitespace-pre-wrap text-sm leading-7">
-                          {editBody}
-                        </div>
-                        {editCta && (
-                          <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm font-medium">
-                            {editCta}
+                        {generatedImageUrl ? (
+                          <div className="overflow-hidden rounded-lg border border-border bg-muted">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={generatedImageUrl}
+                              alt={editTitle || "Ảnh thiết kế bài đăng Facebook"}
+                              className="w-full max-h-[520px] object-cover"
+                            />
+                            <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[10px] text-muted-foreground">
+                              <span className="truncate" title={activeVisualBrief?.imageNote}>
+                                🎨{" "}
+                                {activeVisualBrief?.imageNote ||
+                                  `Ảnh thiết kế bởi ${activeVisualBrief?.agentName ?? "AI Visual Designer"}`}
+                              </span>
+                              <a
+                                href={`${generatedImageUrl}?download=1`}
+                                className="shrink-0 font-medium text-primary hover:underline"
+                              >
+                                ⬇️ Tải ảnh WebP
+                              </a>
+                            </div>
+                          </div>
+                        ) : fallbackBrandPhoto ? (
+                          <div className="overflow-hidden rounded-lg border border-border bg-muted">
+                            {/* eslint-disable-next-line @next/next/no-img-element */}
+                            <img
+                              src={fallbackBrandPhoto}
+                              alt={editTitle || "Ảnh thực tế doanh nghiệp"}
+                              className="max-h-80 w-full object-cover"
+                              onError={() =>
+                                setBrokenBrandPhotoUrls((prev) => ({
+                                  ...prev,
+                                  [fallbackBrandPhoto]: true,
+                                }))
+                              }
+                            />
+                            <p className="px-2.5 py-1 text-[10px] text-muted-foreground">
+                              📷 Ảnh thực tế lấy tự động từ Website / Facebook Page doanh nghiệp
+                            </p>
+                          </div>
+                        ) : (
+                          <div className="rounded-lg border border-dashed border-border bg-muted/40 p-4 text-center text-xs text-muted-foreground">
+                            Chưa có ảnh đính kèm — bấm <strong>&ldquo;🎨 Tạo ảnh bỏ vào bài&rdquo;</strong> ở góc trên để AI Visual Designer dựng ảnh WebP siêu nhẹ ngay.
                           </div>
                         )}
-                      </article>
-                    )}
+                      </div>
+                      );
+                    })()}
+
+                    {detail.versions[0]?.seoMeta?.visualBrief && (() => {
+                      const vb = detail.versions[0]!.seoMeta!.visualBrief!;
+                      return (
+                        <div className="mx-auto max-w-lg rounded-xl border border-indigo-200 bg-indigo-50/60 p-4 text-xs space-y-2 dark:border-indigo-900/60 dark:bg-indigo-950/30">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-indigo-800 dark:text-indigo-200">
+                              🎨 {vb.agentName} — Concept Hình ảnh & Prompt
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="outline"
+                              className="h-7 px-2 text-[11px]"
+                              onClick={() => {
+                                const text = [
+                                  vb.summary,
+                                  ...vb.keyPoints,
+                                  ...vb.recommendedActions.map((a) => a.action),
+                                ]
+                                  .filter(Boolean)
+                                  .join("\n");
+                                void navigator.clipboard?.writeText(text);
+                              }}
+                            >
+                              📋 Copy Brief
+                            </Button>
+                          </div>
+                          {vb.summary && (
+                            <p className="text-foreground/90 leading-relaxed">
+                              {vb.summary}
+                            </p>
+                          )}
+                          {vb.keyPoints.length > 0 && (
+                            <ul className="list-disc pl-4 space-y-1 text-muted-foreground">
+                              {vb.keyPoints.slice(0, 5).map((pt, i) => (
+                                <li key={i}>{pt}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {vb.recommendedActions.length > 0 && (
+                            <div className="space-y-1 pt-1 border-t border-indigo-200/70 dark:border-indigo-800/60">
+                              {vb.recommendedActions.slice(0, 3).map((act, i) => (
+                                <p key={i} className="text-[11px] text-indigo-900 dark:text-indigo-200">
+                                  • <strong>[{act.priority.toUpperCase()}]</strong> {act.action}
+                                </p>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+
+                    {lockedChannel === "tiktok" && (() => {
+                      const latestMetaSlug = detail.versions[0]?.seoMeta?.slug ?? "";
+                      const savedVideoId = latestMetaSlug.startsWith("video:")
+                        ? latestMetaSlug.slice("video:".length)
+                        : null;
+                      const normItemTitle = (editTitle || detail.item.title)
+                        .trim()
+                        .toLowerCase();
+                      const matchedStoredVideo = workspaceVideos.find((v) => {
+                        const vt = v.title.trim().toLowerCase();
+                        return (
+                          vt === normItemTitle ||
+                          vt.includes(normItemTitle.slice(0, 40)) ||
+                          normItemTitle.includes(vt.slice(0, 40))
+                        );
+                      });
+                      const activeVideo =
+                        renderedVideos[detail.item.id] ??
+                        (savedVideoId
+                          ? {
+                              id: savedVideoId,
+                              videoUrl: `/api/v1/workspaces/${workspaceId}/videos/${savedVideoId}/file`,
+                            }
+                          : matchedStoredVideo ?? null);
+
+                      return (
+                        <div className="grid gap-4 md:grid-cols-2 items-start">
+                          {/* Real 9:16 TikTok Video Player or 1-Click Render CTA */}
+                          <div className="mx-auto w-full max-w-[300px] rounded-2xl border-2 border-zinc-800 bg-zinc-950 p-3 text-zinc-100 space-y-2.5">
+                            {activeVideo ? (
+                              <>
+                                <div className="flex items-center justify-between gap-2">
+                                  <Badge variant="success">🎬 Video .MP4 9:16 Sẵn sàng</Badge>
+                                  {activeVideo.durationSec && (
+                                    <span className="text-[11px] text-zinc-400">
+                                      {activeVideo.durationSec}s
+                                    </span>
+                                  )}
+                                </div>
+                                <video
+                                  key={activeVideo.videoUrl}
+                                  src={activeVideo.videoUrl}
+                                  controls
+                                  playsInline
+                                  className="aspect-[9/16] w-full rounded-xl bg-black object-cover"
+                                />
+                                <div className="flex gap-1.5">
+                                  <a
+                                    href={`${activeVideo.videoUrl}?download=1`}
+                                    download
+                                    className="flex-1 inline-flex items-center justify-center rounded-lg bg-emerald-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500"
+                                  >
+                                    ⬇️ Tải .MP4 đăng TikTok
+                                  </a>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => void handleRenderVideoHere()}
+                                    disabled={renderingVideo}
+                                    className="border-zinc-700 bg-zinc-900 text-zinc-100 hover:bg-zinc-800"
+                                  >
+                                    {renderingVideo ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      "Dựng lại"
+                                    )}
+                                  </Button>
+                                </div>
+                              </>
+                            ) : (
+                              <div className="flex aspect-[9/16] flex-col items-center justify-center gap-3 rounded-xl border border-dashed border-zinc-700 bg-zinc-900/70 p-4 text-center">
+                                <Badge variant="warning">Chưa dựng file Video .MP4</Badge>
+                                <p className="text-xs leading-relaxed text-zinc-300">
+                                  Đây hiện mới là <strong>kịch bản phân cảnh</strong>. Bấm nút bên dưới để AI tự tạo{" "}
+                                  <strong>giọng đọc tiếng Việt + phụ đề CapCut + nhạc nền</strong> và xuất thành đoạn video{" "}
+                                  <strong>.MP4 9:16</strong> xem trực tiếp ngay tại đây!
+                                </p>
+                                <Button
+                                  size="sm"
+                                  onClick={() => void handleRenderVideoHere()}
+                                  disabled={renderingVideo}
+                                  className="w-full bg-indigo-600 text-white hover:bg-indigo-500"
+                                >
+                                  {renderingVideo ? (
+                                    <>
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      Đang dựng Video .MP4...
+                                    </>
+                                  ) : (
+                                    "🎬 Tự dựng Video .MP4 ngay"
+                                  )}
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Companion Script Reference */}
+                          <div className="rounded-2xl border border-border bg-muted/30 p-4 space-y-2.5">
+                            <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">
+                              Kịch bản phân cảnh &amp; Caption đăng TikTok
+                            </p>
+                            <p className="text-sm font-bold text-foreground">
+                              ⚡ Hook 3s: {editHook || editTitle}
+                            </p>
+                            <div className="max-h-72 overflow-y-auto rounded-lg border border-border bg-background p-3 text-xs whitespace-pre-wrap leading-relaxed">
+                              {editBody}
+                            </div>
+                            {editCta && (
+                              <p className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                                👉 CTA: {editCta}
+                              </p>
+                            )}
+                            {editHashtags && (
+                              <p className="text-xs text-sky-600 dark:text-sky-400">
+                                {editHashtags}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
+
+                    {lockedChannel === "website" && (() => {
+                      const cmsTarget =
+                        detail.versions[0]?.seoMeta?.cmsUpdateTarget;
+                      const cmsCol = cmsTarget?.collection?.trim().toLowerCase() ?? "";
+                      const isNonBlogTable = Boolean(
+                        cmsCol && !["blog_posts", "posts", "news"].includes(cmsCol),
+                      );
+                      if (isNonBlogTable && cmsTarget) {
+                        let previewRecord: Record<string, unknown> = {
+                          ...(cmsTarget.proposedData ?? {}),
+                        };
+                        try {
+                          const parsed = JSON.parse(editBody.trim()) as unknown;
+                          if (
+                            parsed &&
+                            typeof parsed === "object" &&
+                            !Array.isArray(parsed)
+                          ) {
+                            previewRecord = parsed as Record<string, unknown>;
+                          }
+                        } catch {
+                          // fallback to proposedData
+                        }
+                        return (
+                          <div className="rounded-xl border border-amber-300 bg-amber-50/30 dark:border-amber-800 dark:bg-amber-950/20 p-5 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <h3 className="text-sm font-bold text-amber-900 dark:text-amber-200">
+                                🗂️ Bản ghi chuẩn bị {cmsTarget.action === "create" ? "THÊM MỚI" : "CẬP NHẬT"} vào bảng{" "}
+                                <code className="rounded bg-amber-500/20 px-1.5 py-0.5">{cmsCol}</code>
+                              </h3>
+                              <Badge variant="warning">
+                                Không đăng vào blog_posts
+                              </Badge>
+                            </div>
+                            <div className="divide-y divide-border rounded-lg border border-border bg-background text-xs">
+                              {Object.entries(previewRecord).map(([k, v]) => (
+                                <div
+                                  key={k}
+                                  className="grid grid-cols-1 gap-1 px-3 py-2 sm:grid-cols-4"
+                                >
+                                  <span className="font-mono font-semibold text-muted-foreground">
+                                    {k}
+                                  </span>
+                                  <span className="sm:col-span-3 whitespace-pre-wrap break-words">
+                                    {typeof v === "object" && v !== null
+                                      ? JSON.stringify(v, null, 2)
+                                      : String(v ?? "")}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        );
+                      }
+                      return (
+                        <article className="rounded-xl border border-border bg-background p-6 space-y-4">
+                          {brandPhotoUrls.length > 0 && (
+                            <div className="space-y-1.5">
+                              <div className="overflow-hidden rounded-lg border border-border bg-muted">
+                                {/* eslint-disable-next-line @next/next/no-img-element */}
+                                <img
+                                  src={brandPhotoUrls[brandPhotoIndex % brandPhotoUrls.length]}
+                                  alt={editTitle || "Ảnh bìa bài SEO"}
+                                  className="max-h-72 w-full object-cover"
+                                />
+                              </div>
+                              <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                                <span>📷 Ảnh bìa thực tế từ Website / Page doanh nghiệp</span>
+                                {brandPhotoUrls.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setBrandPhotoIndex(
+                                        (i) => (i + 1) % brandPhotoUrls.length,
+                                      )
+                                    }
+                                    className="font-medium text-primary hover:underline"
+                                  >
+                                    🔄 Đổi ảnh khác ({(brandPhotoIndex % brandPhotoUrls.length) + 1}/{brandPhotoUrls.length})
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                          <h2 className="text-xl font-bold">{editTitle}</h2>
+                          {editHook && (
+                            <p className="text-base font-medium text-muted-foreground">
+                              {editHook}
+                            </p>
+                          )}
+                          <div className="whitespace-pre-wrap text-sm leading-7">
+                            {editBody}
+                          </div>
+                          {editCta && (
+                            <div className="rounded-lg border border-primary/30 bg-primary/5 p-3 text-sm font-medium">
+                              {editCta}
+                            </div>
+                          )}
+                        </article>
+                      );
+                    })()}
                   </div>
-                )}
+                  );
+                })()}
 
                 {activeTab === "quality" && (
                   <div className="space-y-4">
@@ -1201,9 +2209,18 @@ export function ContentStudioPanel({
 
                         {latestReview.issues.length > 0 && (
                           <div className="space-y-2">
-                            <h4 className="text-xs font-semibold uppercase text-red-700 dark:text-red-400">
-                              Vấn đề cần khắc phục ({latestReview.issues.length})
-                            </h4>
+                            {latestReview.finalDecision === "PASS" &&
+                            latestReview.issues.every(
+                              (iss) => iss.severity === "low",
+                            ) ? (
+                              <h4 className="text-xs font-semibold text-sky-700 dark:text-sky-400">
+                                💡 Gợi ý nhỏ tùy chọn ({latestReview.issues.length}) — Bài đã đạt chuẩn PASS ({latestReview.totalScore}/100đ), bạn KHÔNG cần bấm AI sửa lại mà có thể qua tab Phê duyệt đăng ngay!
+                              </h4>
+                            ) : (
+                              <h4 className="text-xs font-semibold uppercase text-red-700 dark:text-red-400">
+                                Vấn đề cần khắc phục ({latestReview.issues.length})
+                              </h4>
+                            )}
                             <div className="space-y-2">
                               {latestReview.issues.map((iss, i) => (
                                 <div
@@ -1277,7 +2294,38 @@ export function ContentStudioPanel({
                               <ThumbsDown className="h-4 w-4" />
                               Từ chối
                             </Button>
+                            {canWrite && (
+                              <Button
+                                type="button"
+                                variant="outline"
+                                disabled={deletingId === detail.item.id}
+                                onClick={() =>
+                                  void handleDeleteContent(detail.item.id)
+                                }
+                                className="border-destructive/40 text-destructive hover:bg-destructive/10"
+                              >
+                                {deletingId === detail.item.id ? (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                ) : (
+                                  <Trash2 className="h-4 w-4" />
+                                )}
+                                Xóa vĩnh viễn
+                              </Button>
+                            )}
                           </div>
+                          {detail.item.status !== "pending_approval" &&
+                            detail.item.status !== "approved" &&
+                            detail.item.status !== "scheduled" &&
+                            detail.item.status !== "published" && (
+                              <p className="text-xs text-amber-700 dark:text-amber-300">
+                                ℹ️ Nút <strong>Phê duyệt</strong> đang tạm khóa vì bài ở trạng thái{" "}
+                                <strong>
+                                  {(STATUS_META[detail.item.status] ?? { label: detail.item.status }).label}
+                                </strong>{" "}
+                                — hãy bấm <strong>Chạy Quality Gate</strong> (hoặc{" "}
+                                <strong>AI Tự Chỉnh Sửa</strong>) để đạt <strong>PASS</strong> rồi phê duyệt.
+                              </p>
+                            )}
                         </div>
                       ) : (
                         <p className="text-xs text-amber-700 dark:text-amber-300">
@@ -1291,31 +2339,256 @@ export function ContentStudioPanel({
                       (detail.item.status === "approved" ||
                         detail.item.status === "scheduled") &&
                       detail.item.approvedVersion !== null && (
-                        <form
-                          onSubmit={handleQuickSchedule}
-                          className="rounded-lg border border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/30 p-4 space-y-3"
-                        >
-                          <div className="flex items-center gap-2 text-sm font-semibold">
-                            <CalendarDays className="h-4 w-4 text-emerald-600" />
-                            Lên lịch xuất bản phiên bản đã duyệt v
-                            {detail.item.approvedVersion}
-                          </div>
-                          <div className="flex flex-wrap items-center gap-3">
-                            <Input
-                              type="datetime-local"
-                              value={scheduleDatetime}
-                              onChange={(e) => setScheduleDatetime(e.target.value)}
-                              required
-                              className="max-w-xs"
-                            />
-                            <Button type="submit" disabled={scheduling}>
-                              {scheduling && (
-                                <Loader2 className="h-4 w-4 animate-spin" />
+                        <div className="space-y-3">
+                          {detail.item.channel === "website" && (
+                            <div className="rounded-lg border border-indigo-300 bg-indigo-50/60 dark:border-indigo-800 dark:bg-indigo-950/30 p-4 space-y-2.5">
+                              <div className="text-sm font-semibold text-indigo-900 dark:text-indigo-200">
+                                {detail.versions[0]?.seoMeta?.cmsUpdateTarget
+                                  ?.action === "create"
+                                  ? `➕ Thêm bản ghi mới vào bảng '${detail.versions[0].seoMeta.cmsUpdateTarget.collection}' trên Website`
+                                  : detail.versions[0]?.seoMeta?.cmsUpdateTarget
+                                    ? `🚀 Cập nhật trực tiếp bản ghi '${detail.versions[0].seoMeta.cmsUpdateTarget.collection}' lên Website`
+                                    : "🚀 Đăng trực tiếp bài viết này lên Website ngay"}
+                              </div>
+                              <p className="text-xs text-muted-foreground">
+                                {detail.versions[0]?.seoMeta?.cmsUpdateTarget
+                                  ?.action === "create"
+                                  ? `Hệ thống sẽ gửi lệnh POST thêm bản ghi mới chuẩn cấu trúc vào bảng '${detail.versions[0].seoMeta.cmsUpdateTarget.collection}' trên Database Website.`
+                                  : detail.versions[0]?.seoMeta?.cmsUpdateTarget
+                                    ? "Hệ thống sẽ gửi lệnh PATCH cập nhật đúng bài viết hiện có trên Database Website và làm mới cache trang công khai."
+                                    : "Hệ thống sẽ gửi lệnh POST đăng mới bài viết đã duyệt v" +
+                                      detail.item.approvedVersion +
+                                      " lên Database Website ngay lập tức."}
+                              </p>
+                              {detail.versions[0]?.seoMeta?.cmsUpdateTarget
+                                ?.integrationId && (
+                                <CmsMediaUploader
+                                  workspaceId={workspaceId}
+                                  contentId={detail.item.id}
+                                  integrationId={
+                                    detail.versions[0].seoMeta.cmsUpdateTarget
+                                      .integrationId
+                                  }
+                                  collection={
+                                    detail.versions[0].seoMeta.cmsUpdateTarget
+                                      .collection
+                                  }
+                                  values={cmsExtraMediaFields}
+                                  onChange={setCmsExtraMediaFields}
+                                  onHasSchemaChange={setHasCmsMediaSchema}
+                                />
                               )}
-                              Đưa vào Lịch đăng bài ({timezone})
-                            </Button>
-                          </div>
-                        </form>
+                              {!hasCmsMediaSchema && (
+                              <div className="space-y-2 rounded-md border border-indigo-200/80 bg-background/80 p-3 dark:border-indigo-900">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <Label className="text-xs font-semibold">
+                                    🖼️ Ảnh đại diện bài viết (chuẩn 16:9 WebP SEO + Logo Website)
+                                  </Label>
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    onClick={() => void handleCopyGeminiImagePrompt()}
+                                  >
+                                    {copiedGeminiPrompt
+                                      ? "✅ Đã copy Prompt Gemini!"
+                                      : "📋 Copy Prompt tạo ảnh Gemini"}
+                                  </Button>
+                                </div>
+                                <p className="text-[11px] text-muted-foreground">
+                                  Quy trình nhanh: <strong>1.</strong> Bấm{" "}
+                                  <em>Copy Prompt tạo ảnh Gemini</em> dán sang Gemini Web tải ảnh về máy →{" "}
+                                  <strong>2.</strong> Chọn file ảnh từ máy bên dưới (tự nén nhẹ{" "}
+                                  <code>.webp 1200×675</code> & gắn Logo Website) →{" "}
+                                  <strong>3.</strong> Bấm Đăng/Cập nhật ngay.
+                                </p>
+
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={uploadingThumbnail}
+                                    onClick={() =>
+                                      void handleGenerateAiWebsiteThumbnail()
+                                    }
+                                  >
+                                    {uploadingThumbnail ? (
+                                      <>
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        AI đang vẽ ảnh...
+                                      </>
+                                    ) : (
+                                      "✨ AI Tự tạo ảnh ngay"
+                                    )}
+                                  </Button>
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-input bg-background px-3 py-1.5 text-xs font-medium hover:bg-muted">
+                                    {uploadingThumbnail ? (
+                                      <>
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        Đang nén WebP...
+                                      </>
+                                    ) : (
+                                      "📤 Tải ảnh từ máy tính lên"
+                                    )}
+                                    <input
+                                      type="file"
+                                      accept="image/png,image/jpeg,image/webp"
+                                      disabled={uploadingThumbnail}
+                                      onChange={(e) =>
+                                        void handleUploadWebsiteThumbnail(e)
+                                      }
+                                      className="hidden"
+                                    />
+                                  </label>
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-muted-foreground">
+                                    <input
+                                      type="checkbox"
+                                      checked={applyWebsiteLogo}
+                                      onChange={(e) =>
+                                        setApplyWebsiteLogo(e.target.checked)
+                                      }
+                                      className="h-3.5 w-3.5 rounded border-input"
+                                    />
+                                    Tự gắn Logo Website lên góc ảnh
+                                  </label>
+                                </div>
+
+                                {uploadedThumbInfo && (
+                                  <div className="flex items-center gap-3 rounded-md border border-emerald-300/70 bg-emerald-50/50 p-2 dark:border-emerald-800 dark:bg-emerald-950/30">
+                                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                                    <img
+                                      src={uploadedThumbInfo.dataUri}
+                                      alt="Ảnh bìa WebP đã nén"
+                                      className="h-14 w-24 rounded object-cover border border-border"
+                                    />
+                                    <div className="min-w-0 flex-1 text-xs">
+                                      <p className="font-semibold text-emerald-700 dark:text-emerald-300">
+                                        ✅ Sẵn sàng xuất bản ({uploadedThumbInfo.sizeKb} KB · WebP 1200×675)
+                                      </p>
+                                      <p className="text-[11px] text-muted-foreground">
+                                        {uploadedThumbInfo.logoApplied
+                                          ? "Đã tự động gắn Logo thật từ Website vào góc trên bên trái."
+                                          : "Ảnh WebP nhẹ chuẩn SEO (chưa gắn logo)."}
+                                      </p>
+                                    </div>
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => setUploadedThumbInfo(null)}
+                                    >
+                                      Gỡ ảnh
+                                    </Button>
+                                  </div>
+                                )}
+
+                                <div className="flex flex-wrap items-center gap-2 pt-1">
+                                  <Input
+                                    type="url"
+                                    value={websiteThumbnailUrl}
+                                    onChange={(e) => {
+                                      setWebsiteThumbnailUrl(e.target.value);
+                                      if (e.target.value.trim()) {
+                                        setUploadedThumbInfo(null);
+                                      }
+                                    }}
+                                    placeholder="Hoặc dán link ảnh HTTPS trực tiếp (https://...)"
+                                    className="h-8 flex-1 min-w-[220px] text-xs"
+                                  />
+                                  {websiteThumbnailUrl && (
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => setWebsiteThumbnailUrl("")}
+                                    >
+                                      Xóa
+                                    </Button>
+                                  )}
+                                </div>
+                                {brandPhotoUrls.filter((u) =>
+                                  /^https:\/\//i.test(u),
+                                ).length > 0 && (
+                                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                                    <span className="text-[11px] text-muted-foreground">
+                                      Chọn nhanh từ Kho ảnh:
+                                    </span>
+                                    {brandPhotoUrls
+                                      .filter((u) => /^https:\/\//i.test(u))
+                                      .slice(0, 5)
+                                      .map((url, idx) => (
+                                        <button
+                                          key={url}
+                                          type="button"
+                                          onClick={() => {
+                                            setWebsiteThumbnailUrl(url);
+                                            setUploadedThumbInfo(null);
+                                          }}
+                                          className={`rounded border px-2 py-0.5 text-[11px] transition-colors ${
+                                            websiteThumbnailUrl === url
+                                              ? "border-primary bg-primary text-primary-foreground"
+                                              : "border-border bg-background hover:bg-muted"
+                                          }`}
+                                        >
+                                          Ảnh #{idx + 1}
+                                        </button>
+                                      ))}
+                                  </div>
+                                )}
+                              </div>
+                              )}
+                              <Button
+                                type="button"
+                                disabled={publishingWebsiteNow}
+                                onClick={() => void handlePublishWebsiteNow()}
+                              >
+                                {publishingWebsiteNow ? (
+                                  <>
+                                    <Loader2 className="h-4 w-4 animate-spin" />
+                                    Đang đẩy lên Website...
+                                  </>
+                                ) : detail.versions[0]?.seoMeta?.cmsUpdateTarget
+                                    ?.action === "create" ? (
+                                  `➕ Thêm ngay vào '${detail.versions[0].seoMeta.cmsUpdateTarget.collection}' trên Website`
+                                ) : detail.versions[0]?.seoMeta
+                                    ?.cmsUpdateTarget ? (
+                                  "✅ Cập nhật ngay lên Website"
+                                ) : (
+                                  "🚀 Đăng ngay lên Website"
+                                )}
+                              </Button>
+                            </div>
+                          )}
+
+                          <form
+                            onSubmit={handleQuickSchedule}
+                            className="rounded-lg border border-emerald-200 bg-emerald-50/50 dark:border-emerald-900 dark:bg-emerald-950/30 p-4 space-y-3"
+                          >
+                            <div className="flex items-center gap-2 text-sm font-semibold">
+                              <CalendarDays className="h-4 w-4 text-emerald-600" />
+                              Lên lịch xuất bản phiên bản đã duyệt v
+                              {detail.item.approvedVersion}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-3">
+                              <Input
+                                type="datetime-local"
+                                value={scheduleDatetime}
+                                onChange={(e) =>
+                                  setScheduleDatetime(e.target.value)
+                                }
+                                required
+                                className="max-w-xs"
+                              />
+                              <Button type="submit" disabled={scheduling}>
+                                {scheduling && (
+                                  <Loader2 className="h-4 w-4 animate-spin" />
+                                )}
+                                Đưa vào Lịch đăng bài ({timezone})
+                              </Button>
+                            </div>
+                          </form>
+                        </div>
                       )}
 
                     {detail.approvals.length > 0 && (

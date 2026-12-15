@@ -1,5 +1,7 @@
 import "server-only";
 import crypto from "crypto";
+import fs from "fs/promises";
+import path from "path";
 import {
   ConflictError,
   NotFoundError,
@@ -17,6 +19,7 @@ import type {
 } from "@/integrations/platforms/types";
 import { getEnv } from "@/lib/env";
 import { redactSensitiveData, scrubSensitiveString } from "@/lib/logger";
+import { getWorkspaceImagesDir } from "@/modules/marketing/visual-renderer";
 import type { RequestActor, UserActor } from "@/types/auth";
 import {
   IntegrationsRepository,
@@ -59,11 +62,13 @@ function validateAndNormalizeCredentials(
 
   const accessToken = credentials.accessToken?.trim() || undefined;
   const refreshToken = credentials.refreshToken?.trim() || undefined;
+  const clientId = credentials.clientId?.trim() || undefined;
+  const clientSecret = credentials.clientSecret?.trim() || undefined;
   const username = credentials.username?.trim() || undefined;
   const appPassword = credentials.appPassword?.trim() || undefined;
 
   const providedAny = Boolean(
-    accessToken || refreshToken || username || appPassword,
+    accessToken || refreshToken || clientId || clientSecret || username || appPassword,
   );
   if (!providedAny) {
     throw new ValidationError(
@@ -77,15 +82,17 @@ function validateAndNormalizeCredentials(
     );
   }
 
+  const isGooglePlatform = platform === "gsc" || platform === "ga4";
+
   if (platform !== "website_cms") {
     if (username || appPassword) {
       throw new ValidationError(
         `Nền tảng '${platform}' chỉ hỗ trợ OAuth Access Token, không sử dụng Username/App Password.`,
       );
     }
-    if (!accessToken) {
+    if (!accessToken && !(isGooglePlatform && refreshToken)) {
       throw new ValidationError(
-        `Nền tảng '${platform}' yêu cầu cung cấp OAuth Access Token.`,
+        `Nền tảng '${platform}' yêu cầu cung cấp OAuth Access Token${isGooglePlatform ? " hoặc Refresh Token" : ""}.`,
       );
     }
   } else if (!accessToken && !(username && appPassword)) {
@@ -99,6 +106,8 @@ function validateAndNormalizeCredentials(
     normalized: {
       ...(accessToken ? { accessToken } : {}),
       ...(refreshToken ? { refreshToken } : {}),
+      ...(clientId ? { clientId } : {}),
+      ...(clientSecret ? { clientSecret } : {}),
       ...(username ? { username } : {}),
       ...(appPassword ? { appPassword } : {}),
     },
@@ -237,12 +246,18 @@ export class IntegrationsService {
       : null;
     const initHealth = initialHealthForMode(input.mode, tokenExpiresAt);
 
+    let safePublicUrl: string | null = null;
+    if (input.publicUrl && input.publicUrl.trim()) {
+      safePublicUrl = assertSafeOutboundUrl(input.publicUrl.trim()).toString();
+    }
+
     const created = await this.repo.createIntegration({
       workspaceId,
       platform: input.platform,
       displayName: input.displayName,
       accountIdentifier: input.accountIdentifier,
       endpointUrl: safeEndpoint,
+      metadata: safePublicUrl ? { publicUrl: safePublicUrl } : {},
       mode: input.mode,
       encryptedCredentials,
       credentialHint,
@@ -301,6 +316,25 @@ export class IntegrationsService {
       patch.tokenExpiresAt = input.tokenExpiresAt
         ? new Date(input.tokenExpiresAt)
         : null;
+    }
+    if (
+      input.autoReplyEnabled !== undefined ||
+      input.autoReplyAgentSlug !== undefined ||
+      input.webhookVerifyToken !== undefined
+    ) {
+      const prevMeta = (existing.metadata ?? {}) as Record<string, unknown>;
+      patch.metadata = {
+        ...prevMeta,
+        ...(input.autoReplyEnabled !== undefined
+          ? { autoReplyEnabled: input.autoReplyEnabled }
+          : {}),
+        ...(input.autoReplyAgentSlug !== undefined
+          ? { autoReplyAgentSlug: input.autoReplyAgentSlug }
+          : {}),
+        ...(input.webhookVerifyToken !== undefined
+          ? { webhookVerifyToken: input.webhookVerifyToken }
+          : {}),
+      };
     }
 
     if (input.endpointUrl !== undefined) {
@@ -538,11 +572,20 @@ export class IntegrationsService {
 
     let safeMediaUrl: string | null = null;
     if (params.input.mediaUrl) {
-      const safeMedia = assertSafeOutboundUrl(params.input.mediaUrl);
-      if (safeMedia.protocol !== "https:") {
-        throw new ValidationError("Media URL phải sử dụng HTTPS.");
+      if (
+        integrationRow.platform === "website_cms" &&
+        /^data:image\/(?:webp|png|jpeg|jpg);base64,[A-Za-z0-9+/=]+$/.test(
+          params.input.mediaUrl,
+        )
+      ) {
+        safeMediaUrl = params.input.mediaUrl;
+      } else {
+        const safeMedia = assertSafeOutboundUrl(params.input.mediaUrl);
+        if (safeMedia.protocol !== "https:") {
+          throw new ValidationError("Media URL phải sử dụng HTTPS.");
+        }
+        safeMediaUrl = safeMedia.toString();
       }
-      safeMediaUrl = safeMedia.toString();
     }
 
     const idempotencyKey =
@@ -567,6 +610,37 @@ export class IntegrationsService {
       return { job: reserved.job, deduplicated: true };
     }
 
+    let effectiveMediaUrl = safeMediaUrl;
+    if (
+      !effectiveMediaUrl &&
+      integrationRow.platform === "website_cms" &&
+      process.env.NODE_ENV !== "test"
+    ) {
+      const vbUrl = (
+        reserved.version.seoMeta as
+          | { visualBrief?: { imageUrl?: string } }
+          | undefined
+      )?.visualBrief?.imageUrl;
+      const match =
+        typeof vbUrl === "string"
+          ? /\/content-images\/(img_[0-9]+_[a-f0-9]+)$/.exec(vbUrl)
+          : null;
+      if (match?.[1]) {
+        try {
+          const imgPath = path.join(
+            getWorkspaceImagesDir(params.workspaceId),
+            `${match[1]}.webp`,
+          );
+          const buf = await fs.readFile(imgPath);
+          if (buf.byteLength > 0 && buf.byteLength <= 340 * 1024) {
+            effectiveMediaUrl = `data:image/webp;base64,${buf.toString("base64")}`;
+          }
+        } catch {
+          // Non-fatal: continue without auto-attached thumbnail
+        }
+      }
+    }
+
     const adapter = this.adapterFactory(
       integrationRow.platform as IntegrationPlatform,
     );
@@ -583,7 +657,8 @@ export class IntegrationsService {
             cta: reserved.version.cta,
             hashtags: reserved.version.hashtags,
             seoMeta: reserved.version.seoMeta,
-            mediaUrl: safeMediaUrl,
+            mediaUrl: effectiveMediaUrl,
+            extraCmsFields: params.input.extraCmsFields,
           })
         : {
             ok: false,

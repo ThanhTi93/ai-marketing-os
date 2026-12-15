@@ -12,6 +12,7 @@ export const aiProviderNameSchema = z.enum([
 ]);
 
 export const upsertAIProviderSchema = z.object({
+  id: z.string().trim().min(1).max(120).optional(),
   provider: aiProviderNameSchema,
   displayName: z.string().trim().min(2).max(80),
   apiKey: z.string().trim().min(8).max(512).optional(),
@@ -100,7 +101,7 @@ export const updateAgentSchema = z.object({
   maxExecutionTimeMs: z.number().int().min(1000).max(120_000).optional(),
   maxTokenBudget: z.number().int().min(100).max(200_000).optional(),
   maxCostBudgetUsd: z.number().min(0).max(10).optional(),
-  status: z.enum(["active", "paused", "archived"]).optional(),
+  status: z.enum(["active", "paused", "sleeping", "archived"]).optional(),
 });
 
 export const createAgentPromptSchema = z.object({

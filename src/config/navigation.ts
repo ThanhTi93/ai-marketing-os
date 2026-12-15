@@ -197,7 +197,7 @@ export const DASHBOARD_NAV_ITEMS: readonly NavItemConfig[] = [
     group: "growth",
     icon: "UserPlus",
     phase: 7,
-    implemented: false,
+    implemented: true,
     description: "Tiếp nhận, phân loại và chấm điểm khách hàng tiềm năng theo tiêu chí nghiệp vụ.",
   },
   {
@@ -207,7 +207,7 @@ export const DASHBOARD_NAV_ITEMS: readonly NavItemConfig[] = [
     group: "growth",
     icon: "Kanban",
     phase: 7,
-    implemented: false,
+    implemented: true,
     description: "Quản lý pipeline khách hàng (Kanban & Table) cùng gợi ý tư vấn từ Sales Assistant.",
   },
   {
@@ -217,7 +217,7 @@ export const DASHBOARD_NAV_ITEMS: readonly NavItemConfig[] = [
     group: "growth",
     icon: "BarChart3",
     phase: 8,
-    implemented: false,
+    implemented: true,
     description: "Phân tích hiệu quả kênh, chuyển đổi, chi phí AI và thử nghiệm tăng trưởng.",
   },
   {

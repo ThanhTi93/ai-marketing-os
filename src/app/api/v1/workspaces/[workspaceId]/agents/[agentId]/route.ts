@@ -68,3 +68,28 @@ export async function PATCH(request: Request, context: RouteContext) {
     return apiError(error, correlationId);
   }
 }
+
+export async function DELETE(request: Request, context: RouteContext) {
+  const correlationId = extractCorrelationId(request);
+  try {
+    enforceRateLimit(request, apiRateLimiter, "agents:delete");
+    assertSameOriginForCookieAuth(request);
+    const { workspaceId, agentId } = await context.params;
+    const access = await requireWorkspaceAccess(
+      request,
+      workspaceId,
+      "agents:manage",
+    );
+    if (access.actor.type !== "user") {
+      throw new ForbiddenError(
+        "Chỉ người dùng quản trị mới có thể xóa AI Agent bản sao.",
+      );
+    }
+
+    const service = new AgentService();
+    await service.deleteAgent(access.actor, workspaceId, agentId, correlationId);
+    return apiSuccess({ deleted: true }, correlationId);
+  } catch (error) {
+    return apiError(error, correlationId);
+  }
+}

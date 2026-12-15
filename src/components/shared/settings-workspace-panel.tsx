@@ -6,10 +6,13 @@ import {
   Check,
   Copy,
   KeyRound,
+  Link2,
   Loader2,
   Lock,
   Plus,
+  Shield,
   Trash2,
+  UserPlus,
   Users,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -117,6 +120,22 @@ export function SettingsWorkspacePanel({
     type: "success" | "error";
     text: string;
   } | null>(null);
+  const [memberMode, setMemberMode] = React.useState<
+    "provision" | "invite" | "existing"
+  >("provision");
+  const [provName, setProvName] = React.useState("");
+  const [provEmail, setProvEmail] = React.useState("");
+  const [provPassword, setProvPassword] = React.useState("");
+  const [provRole, setProvRole] = React.useState<string>("editor");
+  const [provisioning, setProvisioning] = React.useState(false);
+  const [inviteRole, setInviteRole] = React.useState<string>("editor");
+  const [creatingInvite, setCreatingInvite] = React.useState(false);
+  const [generatedInviteUrl, setGeneratedInviteUrl] = React.useState<
+    string | null
+  >(null);
+  const [updatingRoleId, setUpdatingRoleId] = React.useState<string | null>(
+    null,
+  );
 
   // Service account state
   const [saList, setSaList] = React.useState(serviceAccounts);
@@ -210,6 +229,124 @@ export function SettingsWorkspacePanel({
       setCreateWsMessage({ type: "error", text: "Lỗi kết nối máy chủ." });
     } finally {
       setCreatingWs(false);
+    }
+  }
+
+  async function handleProvisionMember(e: React.FormEvent) {
+    e.preventDefault();
+    setProvisioning(true);
+    setMemberFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/v1/workspaces/${workspace.id}/members/provision`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: provName,
+            email: provEmail,
+            password: provPassword,
+            roleSlug: provRole,
+          }),
+        },
+      );
+      const json = (await res.json()) as {
+        success: boolean;
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.success) {
+        setMemberFeedback({
+          type: "error",
+          text: json.error?.message ?? "Không thể cấp tài khoản mới.",
+        });
+        return;
+      }
+      setProvName("");
+      setProvEmail("");
+      setProvPassword("");
+      setMemberFeedback({
+        type: "success",
+        text: "Đã cấp tài khoản mới và thêm vào Workspace thành công.",
+      });
+      router.refresh();
+    } catch {
+      setMemberFeedback({ type: "error", text: "Lỗi kết nối máy chủ." });
+    } finally {
+      setProvisioning(false);
+    }
+  }
+
+  async function handleCreateInviteLink(e: React.FormEvent) {
+    e.preventDefault();
+    setCreatingInvite(true);
+    setMemberFeedback(null);
+    setGeneratedInviteUrl(null);
+    try {
+      const res = await fetch(
+        `/api/v1/workspaces/${workspace.id}/members/invite`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roleSlug: inviteRole, expiresInHours: 72 }),
+        },
+      );
+      const json = (await res.json()) as {
+        success: boolean;
+        data?: { invitePath?: string };
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.success || !json.data?.invitePath) {
+        setMemberFeedback({
+          type: "error",
+          text: json.error?.message ?? "Không thể tạo liên kết mời.",
+        });
+        return;
+      }
+      const fullUrl = `${window.location.origin}${json.data.invitePath}`;
+      setGeneratedInviteUrl(fullUrl);
+      setMemberFeedback({
+        type: "success",
+        text: "Đã tạo liên kết mời (hiệu lực 72 giờ). Hãy sao chép gửi cho thành viên.",
+      });
+    } catch {
+      setMemberFeedback({ type: "error", text: "Lỗi kết nối máy chủ." });
+    } finally {
+      setCreatingInvite(false);
+    }
+  }
+
+  async function handleUpdateMemberRole(memberId: string, nextRoleSlug: string) {
+    setUpdatingRoleId(memberId);
+    setMemberFeedback(null);
+    try {
+      const res = await fetch(
+        `/api/v1/workspaces/${workspace.id}/members/${memberId}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ roleSlug: nextRoleSlug }),
+        },
+      );
+      const json = (await res.json()) as {
+        success: boolean;
+        error?: { message?: string };
+      };
+      if (!res.ok || !json.success) {
+        setMemberFeedback({
+          type: "error",
+          text: json.error?.message ?? "Không thể cập nhật vai trò.",
+        });
+        return;
+      }
+      setMemberFeedback({
+        type: "success",
+        text: "Đã cập nhật vai trò thành viên.",
+      });
+      router.refresh();
+    } catch {
+      setMemberFeedback({ type: "error", text: "Lỗi kết nối máy chủ." });
+    } finally {
+      setUpdatingRoleId(null);
     }
   }
 
@@ -500,45 +637,199 @@ export function SettingsWorkspacePanel({
           ) : (
             <>
               {canManageMembers && assignableRoles.length > 0 && (
-                <form
-                  onSubmit={handleAddMember}
-                  className="flex flex-wrap items-end gap-3 rounded-lg border border-border bg-muted/30 p-3"
-                >
-                  <div className="min-w-[220px] flex-1 space-y-1">
-                    <Label htmlFor="add-member-email">
-                      Email tài khoản đã đăng ký
-                    </Label>
-                    <Input
-                      id="add-member-email"
-                      type="email"
-                      placeholder="thanhvien@doanhnghiep.vn"
-                      value={memberEmail}
-                      onChange={(e) => setMemberEmail(e.target.value)}
-                      required
-                    />
-                  </div>
-                  <div className="w-48 space-y-1">
-                    <Label htmlFor="add-member-role">Vai trò</Label>
-                    <select
-                      id="add-member-role"
-                      value={memberRole}
-                      onChange={(e) => setMemberRole(e.target.value)}
-                      className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
+                <div className="space-y-3 rounded-lg border border-border bg-muted/30 p-3">
+                  <div className="flex flex-wrap gap-1.5">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={memberMode === "provision" ? "default" : "outline"}
+                      onClick={() => setMemberMode("provision")}
                     >
-                      {assignableRoles.map((role) => (
-                        <option key={role.slug} value={role.slug}>
-                          {role.name}
-                        </option>
-                      ))}
-                    </select>
+                      <UserPlus className="h-3.5 w-3.5" />
+                      Cấp tài khoản mới
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={memberMode === "invite" ? "default" : "outline"}
+                      onClick={() => setMemberMode("invite")}
+                    >
+                      <Link2 className="h-3.5 w-3.5" />
+                      Tạo Link mời
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={memberMode === "existing" ? "default" : "outline"}
+                      onClick={() => setMemberMode("existing")}
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Thêm Email có sẵn
+                    </Button>
                   </div>
-                  <Button type="submit" disabled={addingMember}>
-                    {addingMember && (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    )}
-                    Thêm thành viên
-                  </Button>
-                </form>
+
+                  {memberMode === "provision" && (
+                    <form
+                      onSubmit={handleProvisionMember}
+                      className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 items-end"
+                    >
+                      <div className="space-y-1">
+                        <Label htmlFor="prov-name">Họ và tên</Label>
+                        <Input
+                          id="prov-name"
+                          placeholder="Nguyễn Văn B"
+                          value={provName}
+                          onChange={(e) => setProvName(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="prov-email">Email đăng nhập</Label>
+                        <Input
+                          id="prov-email"
+                          type="email"
+                          placeholder="nhanvien@doanhnghiep.vn"
+                          value={provEmail}
+                          onChange={(e) => setProvEmail(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="prov-pass">Mật khẩu tạm (&ge; 8 ký tự)</Label>
+                        <Input
+                          id="prov-pass"
+                          type="password"
+                          minLength={8}
+                          placeholder="••••••••"
+                          value={provPassword}
+                          onChange={(e) => setProvPassword(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label htmlFor="prov-role">Vai trò</Label>
+                        <select
+                          id="prov-role"
+                          suppressHydrationWarning
+                          value={provRole}
+                          onChange={(e) => setProvRole(e.target.value)}
+                          className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
+                        >
+                          {assignableRoles
+                            .filter((r) => r.slug !== "owner")
+                            .map((role) => (
+                              <option key={role.slug} value={role.slug}>
+                                {role.name}
+                              </option>
+                            ))}
+                        </select>
+                      </div>
+                      <Button type="submit" disabled={provisioning}>
+                        {provisioning && (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        )}
+                        Cấp tài khoản
+                      </Button>
+                    </form>
+                  )}
+
+                  {memberMode === "invite" && (
+                    <div className="space-y-2.5">
+                      <form
+                        onSubmit={handleCreateInviteLink}
+                        className="flex flex-wrap items-end gap-3"
+                      >
+                        <div className="w-56 space-y-1">
+                          <Label htmlFor="invite-role">Vai trò khi tham gia</Label>
+                          <select
+                            id="invite-role"
+                            suppressHydrationWarning
+                            value={inviteRole}
+                            onChange={(e) => setInviteRole(e.target.value)}
+                            className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
+                          >
+                            {assignableRoles
+                              .filter((r) => r.slug !== "owner")
+                              .map((role) => (
+                                <option key={role.slug} value={role.slug}>
+                                  {role.name}
+                                </option>
+                              ))}
+                          </select>
+                        </div>
+                        <Button type="submit" disabled={creatingInvite}>
+                          {creatingInvite && (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          )}
+                          Tạo Link mời (72h)
+                        </Button>
+                      </form>
+                      {generatedInviteUrl && (
+                        <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-2.5 text-xs dark:border-emerald-900 dark:bg-emerald-950/40">
+                          <code className="flex-1 truncate font-mono text-[11px]">
+                            {generatedInviteUrl}
+                          </code>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            onClick={() => {
+                              void navigator.clipboard?.writeText(
+                                generatedInviteUrl,
+                              );
+                            }}
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Sao chép
+                          </Button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {memberMode === "existing" && (
+                    <form
+                      onSubmit={handleAddMember}
+                      className="flex flex-wrap items-end gap-3"
+                    >
+                      <div className="min-w-[220px] flex-1 space-y-1">
+                        <Label htmlFor="add-member-email">
+                          Email tài khoản đã đăng ký
+                        </Label>
+                        <Input
+                          id="add-member-email"
+                          type="email"
+                          placeholder="thanhvien@doanhnghiep.vn"
+                          value={memberEmail}
+                          onChange={(e) => setMemberEmail(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="w-48 space-y-1">
+                        <Label htmlFor="add-member-role">Vai trò</Label>
+                        <select
+                          id="add-member-role"
+                          suppressHydrationWarning
+                          value={memberRole}
+                          onChange={(e) => setMemberRole(e.target.value)}
+                          className="flex h-9 w-full rounded-lg border border-border bg-background px-3 text-sm"
+                        >
+                          {assignableRoles.map((role) => (
+                            <option key={role.slug} value={role.slug}>
+                              {role.name}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <Button type="submit" disabled={addingMember}>
+                        {addingMember && (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        )}
+                        Thêm thành viên
+                      </Button>
+                    </form>
+                  )}
+                </div>
               )}
 
               {memberFeedback && (
@@ -588,7 +879,28 @@ export function SettingsWorkspacePanel({
                               </p>
                             </td>
                             <td className="px-4 py-2.5">
-                              <Badge variant="secondary">{m.roleName}</Badge>
+                              {allowedToRemove ? (
+                                <select
+                                  suppressHydrationWarning
+                                  value={m.roleSlug}
+                                  disabled={updatingRoleId === m.memberId}
+                                  onChange={(e) =>
+                                    void handleUpdateMemberRole(
+                                      m.memberId,
+                                      e.target.value,
+                                    )
+                                  }
+                                  className="h-8 rounded-md border border-border bg-background px-2 text-xs font-medium"
+                                >
+                                  {assignableRoles.map((r) => (
+                                    <option key={r.slug} value={r.slug}>
+                                      {r.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              ) : (
+                                <Badge variant="secondary">{m.roleName}</Badge>
+                              )}
                             </td>
                             <td className="px-4 py-2.5 text-xs text-muted-foreground">
                               {formatDateTime(m.joinedAt, workspace.timezone)}
@@ -626,6 +938,30 @@ export function SettingsWorkspacePanel({
                   </table>
                 </div>
               )}
+              <div className="rounded-lg border border-border bg-muted/20 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-xs font-semibold">
+                  <Shield className="h-3.5 w-3.5 text-primary" />
+                  Ma trận Quyền hạn theo Vai trò
+                </div>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
+                  {SYSTEM_ROLE_DEFINITIONS.map((role) => (
+                    <div
+                      key={role.slug}
+                      className="rounded-md border border-border bg-background p-2.5 text-xs space-y-1"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-semibold">{role.name}</span>
+                        <Badge variant="outline" className="text-[10px]">
+                          {role.slug}
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground leading-snug">
+                        {role.description}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </>
           )}
         </CardContent>

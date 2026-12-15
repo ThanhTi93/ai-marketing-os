@@ -54,6 +54,10 @@ export default async function AutomationPage() {
       timezone={ws.timezone}
       appUrl={env.NEXT_PUBLIC_APP_URL}
       canWrite={hasPermission(ws.permissions, "workflows:write")}
+      canRunAutoPilot={
+        hasPermission(ws.permissions, "agents:execute") &&
+        hasPermission(ws.permissions, "content:write")
+      }
       workflows={workflows}
       runs={runs}
       deliveries={deliveries}

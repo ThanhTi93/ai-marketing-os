@@ -6,3 +6,5 @@ export * from "./knowledge";
 export * from "./marketing";
 export * from "./automation";
 export * from "./integrations";
+export * from "./crm";
+export * from "./analytics";

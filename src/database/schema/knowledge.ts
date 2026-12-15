@@ -168,6 +168,9 @@ export const knowledgeBases = pgTable(
   ],
 );
 
+export type KnowledgeScope = "global" | "department" | "agent";
+export type KnowledgeTrustTier = "official" | "curated" | "web_unverified";
+
 export const knowledgeDocuments = pgTable(
   "knowledge_documents",
   {
@@ -179,14 +182,30 @@ export const knowledgeDocuments = pgTable(
       .notNull()
       .references(() => knowledgeBases.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
-    sourceType: text("source_type").notNull().default("manual"), // 'manual' | 'faq' | 'policy' | 'published_content' | 'campaign_history'
+    sourceType: text("source_type").notNull().default("manual"), // 'manual' | 'faq' | 'policy' | 'published_content' | 'campaign_history' | 'website_import' | 'web_learning' | 'agent_learning'
     content: text("content").notNull(),
     version: integer("version").notNull().default(1),
     tags: text("tags").array().notNull().default([]),
-    status: text("status").notNull().default("active"),
+    status: text("status").notNull().default("active"), // 'active' | 'archived'
+    // Tiered Memory Isolation (Global vs Department vs Agent-specific)
+    scope: text("scope").$type<KnowledgeScope>().notNull().default("global"),
+    targetDepartment: text("target_department"),
+    targetAgentId: text("target_agent_id"),
+    // Knowledge Hygiene, Trust Tier, Deduplication & Decay (TTL)
+    trustTier: text("trust_tier")
+      .$type<KnowledgeTrustTier>()
+      .notNull()
+      .default("official"),
+    confidenceScore: integer("confidence_score").notNull().default(90),
+    sourceKey: text("source_key"),
+    contentHash: text("content_hash"),
     createdByUserId: text("created_by_user_id").references(() => users.id, {
       onDelete: "set null",
     }),
+    createdByAgentId: text("created_by_agent_id"),
+    usefulRetrievalCount: integer("useful_retrieval_count").notNull().default(0),
+    lastRetrievedAt: timestamp("last_retrieved_at", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -198,6 +217,20 @@ export const knowledgeDocuments = pgTable(
     index("knowledge_documents_workspace_kb_idx").on(
       table.workspaceId,
       table.knowledgeBaseId,
+    ),
+    index("knowledge_documents_workspace_scope_status_idx").on(
+      table.workspaceId,
+      table.scope,
+      table.status,
+    ),
+    index("knowledge_documents_workspace_source_key_idx").on(
+      table.workspaceId,
+      table.sourceKey,
+    ),
+    index("knowledge_documents_workspace_trust_expires_idx").on(
+      table.workspaceId,
+      table.trustTier,
+      table.expiresAt,
     ),
   ],
 );
@@ -218,6 +251,7 @@ export const knowledgeChunks = pgTable(
     chunkIndex: integer("chunk_index").notNull(),
     content: text("content").notNull(),
     tokenEstimate: integer("token_estimate").notNull().default(0),
+    embedding: jsonb("embedding").$type<number[] | null>().default(null),
     metadata: jsonb("metadata")
       .$type<Record<string, unknown>>()
       .notNull()

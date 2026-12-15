@@ -16,6 +16,16 @@ export const DOC_SOURCE_TYPES = [
   "policy",
   "published_content",
   "campaign_history",
+  "website_import",
+  "web_learning",
+  "agent_learning",
+] as const;
+
+export const KNOWLEDGE_SCOPES = ["global", "department", "agent"] as const;
+export const KNOWLEDGE_TRUST_TIERS = [
+  "official",
+  "curated",
+  "web_unverified",
 ] as const;
 
 export const upsertBrandSchema = z.object({
@@ -109,6 +119,13 @@ export const createKnowledgeDocumentSchema = z.object({
     .min(20, "Nội dung tài liệu phải có ít nhất 20 ký tự.")
     .max(50_000),
   tags: z.array(z.string().trim().min(1).max(40)).max(15).default([]),
+  scope: z.enum(KNOWLEDGE_SCOPES).default("global"),
+  targetDepartment: z.string().trim().max(80).nullable().optional(),
+  targetAgentId: z.string().trim().max(80).nullable().optional(),
+  trustTier: z.enum(KNOWLEDGE_TRUST_TIERS).default("official"),
+  confidenceScore: z.number().int().min(0).max(100).default(90),
+  sourceKey: z.string().trim().max(240).nullable().optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
 });
 
 export const updateKnowledgeDocumentSchema = z.object({
@@ -116,11 +133,21 @@ export const updateKnowledgeDocumentSchema = z.object({
   content: z.string().trim().min(20).max(50_000).optional(),
   tags: z.array(z.string().trim().min(1).max(40)).max(15).optional(),
   status: z.enum(["active", "archived"]).optional(),
+  scope: z.enum(KNOWLEDGE_SCOPES).optional(),
+  targetDepartment: z.string().trim().max(80).nullable().optional(),
+  targetAgentId: z.string().trim().max(80).nullable().optional(),
+  trustTier: z.enum(KNOWLEDGE_TRUST_TIERS).optional(),
+  confidenceScore: z.number().int().min(0).max(100).optional(),
+  expiresAt: z.string().datetime().nullable().optional(),
 });
 
 export const searchKnowledgeSchema = z.object({
   query: z.string().trim().min(2, "Từ khóa tìm kiếm tối thiểu 2 ký tự.").max(500),
   knowledgeBaseIds: z.array(z.string().min(1)).max(20).optional(),
+  agentId: z.string().trim().min(1).optional(),
+  department: z.string().trim().min(1).optional(),
+  minConfidence: z.number().int().min(0).max(100).default(25),
+  includeUnverifiedWeb: z.boolean().default(true),
   limit: z.number().int().min(1).max(20).default(5),
 });
 

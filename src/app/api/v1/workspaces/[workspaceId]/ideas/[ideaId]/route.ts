@@ -47,3 +47,28 @@ export async function PATCH(request: Request, context: RouteContext) {
     return apiError(error, correlationId);
   }
 }
+
+export async function DELETE(request: Request, context: RouteContext) {
+  const correlationId = extractCorrelationId(request);
+  try {
+    enforceRateLimit(request, apiRateLimiter, "marketing:ideas:delete");
+    assertSameOriginForCookieAuth(request);
+    const { workspaceId, ideaId } = await context.params;
+    const access = await requireWorkspaceAccess(
+      request,
+      workspaceId,
+      "content:write",
+    );
+
+    const service = createMarketingService();
+    const deleted = await service.deleteIdea(
+      access.actor,
+      workspaceId,
+      ideaId,
+      correlationId,
+    );
+    return apiSuccess({ deletedId: deleted.id }, correlationId);
+  } catch (error) {
+    return apiError(error, correlationId);
+  }
+}

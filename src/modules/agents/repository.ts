@@ -4,6 +4,7 @@ import { and, count, desc, eq, gte, max, sql } from "drizzle-orm";
 import type { ExecutionStepRecord } from "@/core/agent-engine/executor";
 import { getDb, type Database } from "@/database";
 import {
+  agentCommandRuns,
   agentEvaluations,
   agentExecutions,
   agentExecutionSteps,
@@ -56,7 +57,7 @@ export class AgentRepository {
   }
 
   async findProviderWithSecret(workspaceId: string, provider: string) {
-    const [row] = await this.db
+    const rows = await this.db
       .select()
       .from(aiProviders)
       .where(
@@ -65,11 +66,60 @@ export class AgentRepository {
           eq(aiProviders.provider, provider),
         ),
       )
+      .orderBy(desc(aiProviders.updatedAt));
+    return rows.find((r) => r.status === "active") ?? rows[0] ?? null;
+  }
+
+  async findProvidersWithSecrets(workspaceId: string, provider: string) {
+    return this.db
+      .select()
+      .from(aiProviders)
+      .where(
+        and(
+          eq(aiProviders.workspaceId, workspaceId),
+          eq(aiProviders.provider, provider),
+          eq(aiProviders.status, "active"),
+        ),
+      )
+      .orderBy(desc(aiProviders.updatedAt));
+  }
+
+  async findProviderById(workspaceId: string, id: string) {
+    const [row] = await this.db
+      .select()
+      .from(aiProviders)
+      .where(
+        and(eq(aiProviders.workspaceId, workspaceId), eq(aiProviders.id, id)),
+      )
       .limit(1);
     return row ?? null;
   }
 
+  async deleteProvider(workspaceId: string, id: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(aiProviders)
+      .where(
+        and(eq(aiProviders.workspaceId, workspaceId), eq(aiProviders.id, id)),
+      )
+      .returning({ id: aiProviders.id });
+    return deleted.length > 0;
+  }
+
+  async listActiveProvidersWithSecrets(workspaceId: string) {
+    return this.db
+      .select()
+      .from(aiProviders)
+      .where(
+        and(
+          eq(aiProviders.workspaceId, workspaceId),
+          eq(aiProviders.status, "active"),
+        ),
+      )
+      .orderBy(desc(aiProviders.updatedAt));
+  }
+
   async upsertProvider(params: {
+    id?: string;
     workspaceId: string;
     provider: string;
     displayName: string;
@@ -80,24 +130,30 @@ export class AgentRepository {
     status: string;
   }): Promise<SafeAIProviderRecord> {
     const now = new Date();
-    const [saved] = await this.db
-      .insert(aiProviders)
-      .values({
-        id: crypto.randomUUID(),
-        workspaceId: params.workspaceId,
-        provider: params.provider,
-        displayName: params.displayName,
-        encryptedApiKey: params.encryptedApiKey ?? null,
-        keyHint: params.keyHint ?? null,
-        baseUrl: params.baseUrl,
-        defaultModel: params.defaultModel,
-        status: params.status,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .onConflictDoUpdate({
-        target: [aiProviders.workspaceId, aiProviders.provider],
-        set: {
+    let targetId = params.id;
+
+    if (!targetId) {
+      const existingRows = await this.db
+        .select()
+        .from(aiProviders)
+        .where(
+          and(
+            eq(aiProviders.workspaceId, params.workspaceId),
+            eq(aiProviders.provider, params.provider),
+          ),
+        );
+      if (params.provider === "mock") {
+        targetId = existingRows[0]?.id;
+      } else if (params.keyHint) {
+        targetId = existingRows.find((r) => r.keyHint === params.keyHint)?.id;
+      }
+    }
+
+    let saved: typeof aiProviders.$inferSelect | undefined;
+    if (targetId) {
+      const [updated] = await this.db
+        .update(aiProviders)
+        .set({
           displayName: params.displayName,
           ...(params.encryptedApiKey !== undefined
             ? {
@@ -109,9 +165,36 @@ export class AgentRepository {
           defaultModel: params.defaultModel,
           status: params.status,
           updatedAt: now,
-        },
-      })
-      .returning();
+        })
+        .where(
+          and(
+            eq(aiProviders.id, targetId),
+            eq(aiProviders.workspaceId, params.workspaceId),
+          ),
+        )
+        .returning();
+      saved = updated;
+    }
+
+    if (!saved) {
+      const [inserted] = await this.db
+        .insert(aiProviders)
+        .values({
+          id: crypto.randomUUID(),
+          workspaceId: params.workspaceId,
+          provider: params.provider,
+          displayName: params.displayName,
+          encryptedApiKey: params.encryptedApiKey ?? null,
+          keyHint: params.keyHint ?? null,
+          baseUrl: params.baseUrl,
+          defaultModel: params.defaultModel,
+          status: params.status,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      saved = inserted;
+    }
 
     return {
       id: saved!.id,
@@ -378,6 +461,86 @@ export class AgentRepository {
     });
   }
 
+  async deleteAgent(workspaceId: string, agentId: string): Promise<boolean> {
+    const deleted = await this.db
+      .delete(aiAgents)
+      .where(and(eq(aiAgents.workspaceId, workspaceId), eq(aiAgents.id, agentId)))
+      .returning({ id: aiAgents.id });
+    return deleted.length > 0;
+  }
+
+  async getPerAgentWorkStats(workspaceId: string): Promise<
+    Record<
+      string,
+      {
+        totalRuns: number;
+        completedRuns: number;
+        failedRuns: number;
+        totalTokens: number;
+        lastRunAt: string | null;
+        lastStatus: string | null;
+        lastDecisionSummary: string | null;
+      }
+    >
+  > {
+    const rows = await this.db
+      .select({
+        agentId: agentExecutions.agentId,
+        status: agentExecutions.status,
+        totalTokens: agentExecutions.totalTokens,
+        decisionSummary: agentExecutions.decisionSummary,
+        errorMessage: agentExecutions.errorMessage,
+        createdAt: agentExecutions.createdAt,
+      })
+      .from(agentExecutions)
+      .where(eq(agentExecutions.workspaceId, workspaceId))
+      .orderBy(desc(agentExecutions.createdAt))
+      .limit(500);
+
+    const map: Record<
+      string,
+      {
+        totalRuns: number;
+        completedRuns: number;
+        failedRuns: number;
+        totalTokens: number;
+        lastRunAt: string | null;
+        lastStatus: string | null;
+        lastDecisionSummary: string | null;
+      }
+    > = {};
+
+    for (const r of rows) {
+      const entry =
+        map[r.agentId] ??
+        (map[r.agentId] = {
+          totalRuns: 0,
+          completedRuns: 0,
+          failedRuns: 0,
+          totalTokens: 0,
+          lastRunAt: null,
+          lastStatus: null,
+          lastDecisionSummary: null,
+        });
+
+      entry.totalRuns += 1;
+      if (r.status === "completed") entry.completedRuns += 1;
+      else if (r.status === "failed" || r.status === "timeout") {
+        entry.failedRuns += 1;
+      }
+      entry.totalTokens += r.totalTokens;
+
+      if (!entry.lastRunAt) {
+        entry.lastRunAt = r.createdAt.toISOString();
+        entry.lastStatus = r.status;
+        entry.lastDecisionSummary =
+          r.decisionSummary?.trim() || r.errorMessage?.trim() || null;
+      }
+    }
+
+    return map;
+  }
+
   async saveExecutionWithSteps(params: {
     workspaceId: string;
     agentId: string;
@@ -612,5 +775,115 @@ export class AgentRepository {
       tokensLast24h: Number(exec24hRow?.tokensLast24h ?? 0),
       costLast24hUsd: Number(Number(exec24hRow?.costLast24hUsd ?? 0).toFixed(6)),
     };
+  }
+
+  async createCommandRun(params: {
+    id: string;
+    workspaceId: string;
+    createdByUserId: string | null;
+    command: string;
+    targetChannel: string;
+    offeringId?: string | null;
+    maxSpecialists: number;
+    status: string;
+    currentStepIndex: number;
+    checkpointState: Record<string, unknown>;
+  }) {
+    const [created] = await this.db
+      .insert(agentCommandRuns)
+      .values({
+        id: params.id,
+        workspaceId: params.workspaceId,
+        createdByUserId: params.createdByUserId,
+        command: params.command,
+        targetChannel: params.targetChannel,
+        offeringId: params.offeringId ?? null,
+        maxSpecialists: params.maxSpecialists,
+        status: params.status,
+        currentStepIndex: params.currentStepIndex,
+        checkpointState: params.checkpointState,
+      })
+      .returning();
+    return created!;
+  }
+
+  async findCommandRunById(workspaceId: string, runId: string) {
+    const [row] = await this.db
+      .select()
+      .from(agentCommandRuns)
+      .where(
+        and(
+          eq(agentCommandRuns.workspaceId, workspaceId),
+          eq(agentCommandRuns.id, runId),
+        ),
+      )
+      .limit(1);
+    return row ?? null;
+  }
+
+  async findLatestPausedCommandRun(workspaceId: string) {
+    const [row] = await this.db
+      .select()
+      .from(agentCommandRuns)
+      .where(
+        and(
+          eq(agentCommandRuns.workspaceId, workspaceId),
+          eq(agentCommandRuns.status, "paused_sleeping"),
+        ),
+      )
+      .orderBy(desc(agentCommandRuns.updatedAt))
+      .limit(1);
+    return row ?? null;
+  }
+
+  async claimPausedCommandRun(workspaceId: string, runId: string, updatedAt: Date) {
+    const [claimed] = await this.db
+      .update(agentCommandRuns)
+      .set({ status: "running", updatedAt: new Date() })
+      .where(and(
+        eq(agentCommandRuns.workspaceId, workspaceId),
+        eq(agentCommandRuns.id, runId),
+        eq(agentCommandRuns.status, "paused_sleeping"),
+        eq(agentCommandRuns.updatedAt, updatedAt),
+      ))
+      .returning({ id: agentCommandRuns.id });
+    return Boolean(claimed);
+  }
+
+  async findRecentCommandRuns(workspaceId: string, limit = 5) {
+    return this.db
+      .select()
+      .from(agentCommandRuns)
+      .where(eq(agentCommandRuns.workspaceId, workspaceId))
+      .orderBy(desc(agentCommandRuns.updatedAt))
+      .limit(Math.min(10, Math.max(1, limit)));
+  }
+
+  async updateCommandRun(
+    workspaceId: string,
+    runId: string,
+    patch: Partial<{
+      status: string;
+      currentStepIndex: number;
+      pausedAgentSlug: string | null;
+      pausedAgentName: string | null;
+      pausedReason: string | null;
+      checkpointState: Record<string, unknown>;
+    }>,
+  ) {
+    const [updated] = await this.db
+      .update(agentCommandRuns)
+      .set({
+        ...patch,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(agentCommandRuns.workspaceId, workspaceId),
+          eq(agentCommandRuns.id, runId),
+        ),
+      )
+      .returning();
+    return updated ?? null;
   }
 }

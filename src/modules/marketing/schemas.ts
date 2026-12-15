@@ -77,6 +77,38 @@ export const updateIdeaStatusSchema = z.object({
   status: z.enum(["new", "selected", "in_production", "rejected"]),
 });
 
+const contentVisualBriefSchema = z.object({
+  agentSlug: z.enum(["visual-designer", "thumbnail-designer"]),
+  agentName: z.string().trim().min(1).max(120),
+  decisionSummary: z.string().trim().max(1000),
+  summary: z.string().trim().max(4000),
+  keyPoints: z.array(z.string().trim()).max(12),
+  recommendedActions: z
+    .array(
+      z.object({
+        priority: z.enum(["high", "medium", "low"]),
+        action: z.string().trim(),
+        expectedOutcome: z.string().trim(),
+      }),
+    )
+    .max(10),
+  executionId: z.string().trim().optional(),
+  imageUrl: z.string().trim().max(500).optional(),
+  imageSource: z.enum(["ai_imagen", "brand_compositor"]).optional(),
+  imagePrompt: z.string().trim().max(2000).optional(),
+  imageNote: z.string().trim().max(500).optional(),
+});
+
+const contentSeoMetaSchema = z
+  .object({
+    primaryKeyword: z.string().trim().max(200).optional(),
+    metaTitle: z.string().trim().max(120).optional(),
+    metaDescription: z.string().trim().max(300).optional(),
+    slug: z.string().trim().max(140).optional(),
+    visualBrief: contentVisualBriefSchema.optional(),
+  })
+  .default({});
+
 export const createContentSchema = z.object({
   mode: z.enum(["ai", "manual"]).default("ai"),
   title: z.string().trim().min(3).max(220).optional(),
@@ -89,14 +121,7 @@ export const createContentSchema = z.object({
   body: z.string().trim().max(20_000).default(""),
   cta: z.string().trim().max(500).default(""),
   hashtags: z.array(z.string().trim().min(1)).max(20).default([]),
-  seoMeta: z
-    .object({
-      primaryKeyword: z.string().trim().max(200).optional(),
-      metaTitle: z.string().trim().max(120).optional(),
-      metaDescription: z.string().trim().max(300).optional(),
-      slug: z.string().trim().max(140).optional(),
-    })
-    .default({}),
+  seoMeta: contentSeoMetaSchema,
 });
 
 export const createContentVersionSchema = z.object({
@@ -105,14 +130,7 @@ export const createContentVersionSchema = z.object({
   body: z.string().trim().min(20, "Nội dung tối thiểu 20 ký tự.").max(20_000),
   cta: z.string().trim().max(500).default(""),
   hashtags: z.array(z.string().trim().min(1)).max(20).default([]),
-  seoMeta: z
-    .object({
-      primaryKeyword: z.string().trim().max(200).optional(),
-      metaTitle: z.string().trim().max(120).optional(),
-      metaDescription: z.string().trim().max(300).optional(),
-      slug: z.string().trim().max(140).optional(),
-    })
-    .default({}),
+  seoMeta: contentSeoMetaSchema,
   changeSummary: z.string().trim().max(300).default("Chỉnh sửa thủ công"),
 });
 

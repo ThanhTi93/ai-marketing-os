@@ -62,6 +62,7 @@ export interface SafePlatformIntegration {
   lastHealthCheckAt: Date | null;
   lastHealthError: string | null;
   tokenExpiresAt: Date | null;
+  metadata: Record<string, unknown>;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -85,6 +86,7 @@ function toSafeIntegration(
     lastHealthCheckAt: row.lastHealthCheckAt,
     lastHealthError: row.lastHealthError,
     tokenExpiresAt: row.tokenExpiresAt,
+    metadata: row.metadata ?? {},
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -135,6 +137,7 @@ export class IntegrationsRepository {
     healthStatus: string;
     lastHealthError?: string | null;
     tokenExpiresAt: Date | null;
+    metadata?: Record<string, unknown>;
     createdByUserId: string | null;
   }): Promise<SafePlatformIntegration> {
     try {
@@ -173,6 +176,7 @@ export class IntegrationsRepository {
       lastHealthCheckAt?: Date | null;
       lastHealthError?: string | null;
       tokenExpiresAt?: Date | null;
+      metadata?: Record<string, unknown>;
     },
   ): Promise<SafePlatformIntegration | null> {
     const [updated] = await this.db

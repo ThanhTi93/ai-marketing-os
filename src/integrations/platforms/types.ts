@@ -19,6 +19,8 @@ export type IntegrationHealthStatus =
 export interface DecryptedIntegrationCredentials {
   accessToken?: string;
   refreshToken?: string;
+  clientId?: string;
+  clientSecret?: string;
   username?: string;
   appPassword?: string;
 }
@@ -46,8 +48,19 @@ export interface PublishContentPayload {
     metaTitle?: string;
     metaDescription?: string;
     slug?: string;
+    category?: string;
+    cmsUpdateTarget?: {
+      integrationId: string;
+      collection: string;
+      action?: "create" | "update";
+      targetId?: string | number;
+      slug?: string;
+      siteName?: string;
+      proposedData?: Record<string, unknown>;
+    };
   };
   mediaUrl?: string | null;
+  extraCmsFields?: Record<string, unknown>;
 }
 
 export interface PublishExecutionResult {

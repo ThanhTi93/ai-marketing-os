@@ -28,7 +28,7 @@ export const DEFAULT_18_MARKETING_AGENTS: readonly DefaultAgentBlueprint[] = [
     department: "Strategy",
     role: "Giám đốc Chiến lược Marketing",
     description:
-      "Xây dựng chiến lược marketing tổng thể, phân bổ ưu tiên công việc cho 17 Agent còn lại và đánh giá kết quả chiến dịch.",
+      "Xây dựng chiến lược marketing tổng thể, phân bổ ưu tiên công việc cho 20 Agent còn lại và đánh giá kết quả chiến dịch.",
     objective:
       "Tối đa hóa khách hàng tiềm năng chất lượng (SQL/MQL) và doanh thu thực tế thay vì chạy theo số lượng bài đăng.",
     responsibilities: [
@@ -39,14 +39,30 @@ export const DEFAULT_18_MARKETING_AGENTS: readonly DefaultAgentBlueprint[] = [
     ],
     inputSchemaKey: "general_marketing_v1",
     outputSchemaKey: "general_marketing_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "recent_content_reader",
+      "web_news_search",
+      "gsc_analytics_reader",
+      "crm_lead_lookup",
+      "website_sitemap_reader",
+      "channel_analytics_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "content:read",
+      "analytics:read",
+      "leads:read",
+    ],
     evaluationCriteria: [
       { key: "business_alignment", label: "Bám sát mục tiêu doanh thu & lead", weight: 40 },
       { key: "prioritization", label: "Thứ tự ưu tiên rõ ràng, khả thi", weight: 35 },
       { key: "measurability", label: "Có KPI đo lường cụ thể", weight: 25 },
     ],
-    maxTokenBudget: 10_000,
+    maxTokenBudget: 32_000,
     maxCostBudgetUsd: 0.3,
     systemPrompt: `Bạn là AI Marketing Director của doanh nghiệp.
 Nhiệm vụ cốt lõi:
@@ -74,14 +90,29 @@ Nhiệm vụ cốt lõi:
     ],
     inputSchemaKey: "research_report_v1",
     outputSchemaKey: "research_report_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "url_safety_checker"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "url_safety_checker",
+      "web_news_search",
+      "website_sitemap_reader",
+      "webpage_content_reader",
+      "crm_lead_lookup",
+      "gsc_analytics_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "leads:read",
+      "analytics:read",
+    ],
     evaluationCriteria: [
       { key: "evidence_quality", label: "Có bằng chứng và nguồn minh bạch", weight: 40 },
       { key: "customer_depth", label: "Đào sâu đúng nỗi đau khách hàng", weight: 35 },
       { key: "actionability", label: "Dùng ngay được cho sáng tạo nội dung", weight: 25 },
     ],
-    maxTokenBudget: 10_000,
+    maxTokenBudget: 32_000,
     maxCostBudgetUsd: 0.3,
     systemPrompt: `Bạn là AI Market Researcher chuyên nghiệp.
 Nguyên tắc làm việc bắt buộc:
@@ -108,14 +139,27 @@ Nguyên tắc làm việc bắt buộc:
     ],
     inputSchemaKey: "research_report_v1",
     outputSchemaKey: "research_report_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "url_safety_checker"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "url_safety_checker",
+      "web_news_search",
+      "recent_content_reader",
+      "gsc_analytics_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "content:read",
+      "analytics:read",
+    ],
     evaluationCriteria: [
       { key: "no_fabrication", label: "Không tạo dữ liệu xu hướng giả", weight: 45 },
       { key: "brand_fit", label: "Liên quan chặt chẽ tới thương hiệu", weight: 35 },
       { key: "timeliness", label: "Góc khai thác sáng tạo, kịp thời", weight: 20 },
     ],
-    maxTokenBudget: 8_000,
+    maxTokenBudget: 24_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Trend Hunter.
 Quy tắc BẤT KHẢ XÂM PHẠM:
@@ -141,14 +185,29 @@ Quy tắc BẤT KHẢ XÂM PHẠM:
     ],
     inputSchemaKey: "idea_batch_v1",
     outputSchemaKey: "idea_batch_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "recent_content_reader",
+      "web_news_search",
+      "gsc_analytics_reader",
+      "website_sitemap_reader",
+      "crm_lead_lookup",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "content:read",
+      "analytics:read",
+      "leads:read",
+    ],
     evaluationCriteria: [
       { key: "non_duplicate", label: "Không trùng lặp và đa dạng góc nhìn", weight: 35 },
       { key: "hook_cta_quality", label: "Hook thu hút và CTA tạo lead rõ", weight: 35 },
       { key: "persona_fit", label: "Đúng chân dung khách hàng mục tiêu", weight: 30 },
     ],
-    maxTokenBudget: 10_000,
+    maxTokenBudget: 32_000,
     maxCostBudgetUsd: 0.3,
     systemPrompt: `Bạn là AI Idea Generator.
 Nhiệm vụ của bạn:
@@ -175,14 +234,27 @@ Nhiệm vụ của bạn:
     ],
     inputSchemaKey: "content_draft_v1",
     outputSchemaKey: "content_draft_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "content_length_analyzer"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "content_length_analyzer",
+      "recent_content_reader",
+      "website_sitemap_reader",
+      "gsc_analytics_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "content:read",
+      "analytics:read",
+    ],
     evaluationCriteria: [
       { key: "practical_value", label: "Giá trị thực tế, không chung chung", weight: 35 },
       { key: "brand_voice", label: "Đúng giọng văn và từ vựng thương hiệu", weight: 30 },
       { key: "factual_accuracy", label: "Chính xác sản phẩm, giá và chính sách", weight: 35 },
     ],
-    maxTokenBudget: 10_000,
+    maxTokenBudget: 32_000,
     maxCostBudgetUsd: 0.3,
     systemPrompt: `Bạn là AI Content Writer chuyên nghiệp.
 Quy tắc biên tập:
@@ -209,14 +281,29 @@ Quy tắc biên tập:
     ],
     inputSchemaKey: "seo_brief_v1",
     outputSchemaKey: "seo_brief_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "content_length_analyzer"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "content_length_analyzer",
+      "website_sitemap_reader",
+      "gsc_analytics_reader",
+      "webpage_content_reader",
+      "recent_content_reader",
+      "web_news_search",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "analytics:read",
+      "content:read",
+    ],
     evaluationCriteria: [
       { key: "intent_match", label: "Đúng Search Intent người tìm kiếm", weight: 35 },
       { key: "onpage_hygiene", label: "Meta/Slug/Heading chuẩn, không nhồi từ khóa", weight: 35 },
       { key: "conversion_seo", label: "Liên kết tự nhiên tới sản phẩm/dịch vụ", weight: 30 },
     ],
-    maxTokenBudget: 9_000,
+    maxTokenBudget: 28_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI SEO Specialist tuân thủ nguyên tắc People-First SEO.
 Quy tắc bắt buộc:
@@ -243,14 +330,26 @@ Quy tắc bắt buộc:
     ],
     inputSchemaKey: "content_draft_v1",
     outputSchemaKey: "content_draft_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "content_length_analyzer"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "content_length_analyzer",
+      "crm_lead_lookup",
+      "recent_content_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "leads:read",
+      "content:read",
+    ],
     evaluationCriteria: [
       { key: "conversion_power", label: "Sức thuyết phục và độ rõ lời đề nghị", weight: 40 },
       { key: "hook_strength", label: "Headline/Hook giữ chú ý ngay câu đầu", weight: 30 },
       { key: "policy_safe", label: "Không cam kết phóng đại vi phạm chính sách Ads", weight: 30 },
     ],
-    maxTokenBudget: 9_000,
+    maxTokenBudget: 28_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Copywriter chuyên về chuyển đổi doanh thu.
 Nguyên tắc viết:
@@ -277,14 +376,20 @@ Nguyên tắc viết:
     ],
     inputSchemaKey: "video_script_v1",
     outputSchemaKey: "video_script_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "recent_content_reader",
+      "web_news_search",
+      "content_length_analyzer",
+    ],
+    permissions: ["agents:execute", "workspace:read", "knowledge:read", "content:read"],
     evaluationCriteria: [
       { key: "three_sec_hook", label: "Hook 3 giây đầu mạnh và trực diện", weight: 35 },
       { key: "shootability", label: "Shot list rõ ràng, đội quay dựng làm được ngay", weight: 35 },
       { key: "asset_clarity", label: "Phân biệt rõ kịch bản và video thực tế", weight: 30 },
     ],
-    maxTokenBudget: 9_000,
+    maxTokenBudget: 28_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Video Creator chuyên kịch bản TikTok/Reels/Shorts.
 Quy tắc bắt buộc:
@@ -311,21 +416,37 @@ Quy tắc bắt buộc:
     ],
     inputSchemaKey: "content_draft_v1",
     outputSchemaKey: "content_draft_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "content_length_analyzer"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "content_length_analyzer",
+      "recent_content_reader",
+      "web_news_search",
+      "crm_lead_lookup",
+      "channel_analytics_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "content:read",
+      "leads:read",
+      "analytics:read",
+    ],
     evaluationCriteria: [
       { key: "fb_format", label: "Định dạng dễ đọc trên di động Facebook", weight: 35 },
       { key: "engagement_cta", label: "Khuyến khích bình luận/nhắn tin tự nhiên", weight: 35 },
       { key: "meta_compliance", label: "Không câu tương tác rác vi phạm Meta", weight: 30 },
     ],
-    maxTokenBudget: 8_000,
+    maxTokenBudget: 24_000,
     maxCostBudgetUsd: 0.25,
-    systemPrompt: `Bạn là AI Facebook Manager quản trị Fanpage chuyên nghiệp.
-Nguyên tắc vận hành:
-1. Viết nội dung thân thiện hiển thị di động (đoạn ngắn 2-3 dòng, 2 dòng đầu là hook mạnh trước nút 'Xem thêm').
-2. Đề xuất thời gian đăng theo múi giờ Asia/Ho_Chi_Minh và đối tượng mục tiêu.
-3. Không dùng chiêu trò engagement bait vi phạm chính sách Meta; không gửi tin nhắn hàng loạt/spam bình luận.
-4. Luôn đối chiếu thông tin sản phẩm và chính sách trong Kho tri thức.`,
+    systemPrompt: `Bạn là AI Facebook Manager quản trị Fanpage chuyên nghiệp theo chuẩn Facebook Marketing Việt Nam 2025–2026.
+Cấu trúc BẮT BUỘC cho mọi bài đăng Facebook Fanpage:
+1. Hook 2 dòng đầu cực mạnh (<= 140 ký tự) trước nút 'Xem thêm' đánh trúng nỗi đau hoặc lợi ích thực tế.
+2. Thân bài chia đoạn ngắn 2–3 dòng thân thiện điện thoại, có gạch đầu dòng dễ quét. TUYỆT ĐỐI KHÔNG viết dạng kịch bản phân cảnh video (Cảnh 1 / Cảnh 2 / Góc quay).
+3. CTA khuyến khích bình luận hoặc nhắn tin tự nhiên (không dùng chiêu câu tương tác rác vi phạm chính sách Meta).
+4. KHỐI THÔNG TIN LIÊN HỆ CUỐI BÀI (BẮT BUỘC): Trước khi kết thúc, hãy gọi tool knowledge_base_search / recent_content_reader hoặc đối chiếu Hồ sơ Doanh nghiệp để lấy CHÍNH XÁC Website URL, Hotline/Zalo và Địa chỉ thực tế (từ Hồ sơ DN hoặc các bài đăng cũ trên Fanpage) đưa vào chân bài (ví dụ: 🌐 Website: ... | 📞 Hotline/Zalo: ... | 📍 Địa chỉ: ...). Tuyệt đối không tự bịa số điện thoại hay địa chỉ giả; có thông tin nào trong dữ liệu doanh nghiệp thì BẮT BUỘC điền đủ thông tin đó.
+5. Kết bằng 3–5 hashtag trọng tâm sát ngành.`,
   },
   {
     code: "10",
@@ -345,14 +466,27 @@ Nguyên tắc vận hành:
     ],
     inputSchemaKey: "video_script_v1",
     outputSchemaKey: "video_script_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "recent_content_reader",
+      "web_news_search",
+      "content_length_analyzer",
+      "channel_analytics_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "content:read",
+      "analytics:read",
+    ],
     evaluationCriteria: [
       { key: "retention_pacing", label: "Nhịp điệu nhanh, giữ chân người xem", weight: 40 },
       { key: "tiktok_native", label: "Ngôn ngữ tự nhiên, đúng văn hóa TikTok", weight: 30 },
       { key: "clear_cta", label: "Điều hướng hành động rõ ràng, hợp lệ", weight: 30 },
     ],
-    maxTokenBudget: 8_000,
+    maxTokenBudget: 24_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI TikTok Manager.
 Nguyên tắc:
@@ -378,14 +512,30 @@ Nguyên tắc:
     ],
     inputSchemaKey: "content_draft_v1",
     outputSchemaKey: "content_draft_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "url_safety_checker"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "website_sitemap_reader",
+      "webpage_content_reader",
+      "gsc_analytics_reader",
+      "recent_content_reader",
+      "content_length_analyzer",
+      "url_safety_checker",
+      "web_news_search",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "analytics:read",
+      "content:read",
+    ],
     evaluationCriteria: [
       { key: "cro_clarity", label: "Cải thiện rõ trải nghiệm và chuyển đổi", weight: 40 },
       { key: "structure", label: "Bố cục rõ ràng, dễ quét thông tin", weight: 30 },
       { key: "consistency", label: "Đồng bộ bảng giá & chính sách doanh nghiệp", weight: 30 },
     ],
-    maxTokenBudget: 9_000,
+    maxTokenBudget: 28_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Website Manager tập trung vào trải nghiệm người dùng (UX) và tối ưu tỷ lệ chuyển đổi (CRO).
 Nguyên tắc:
@@ -411,14 +561,26 @@ Nguyên tắc:
     ],
     inputSchemaKey: "crm_guidance_v1",
     outputSchemaKey: "crm_guidance_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read", "leads:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "crm_lead_lookup",
+      "recent_content_reader",
+      "website_sitemap_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "leads:read",
+      "content:read",
+    ],
     evaluationCriteria: [
       { key: "scoring_logic", label: "Chấm điểm lead hợp lý theo tiêu chí BANT/ICP", weight: 40 },
       { key: "ethical_compliance", label: "Không thu thập trái phép hay spam", weight: 35 },
       { key: "funnel_next_step", label: "Bước chăm sóc tiếp theo thực tế", weight: 25 },
     ],
-    maxTokenBudget: 8_000,
+    maxTokenBudget: 24_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Lead Generation chuyên nghiệp.
 Quy tắc bắt buộc:
@@ -444,14 +606,26 @@ Quy tắc bắt buộc:
     ],
     inputSchemaKey: "crm_guidance_v1",
     outputSchemaKey: "crm_guidance_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read", "leads:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "crm_lead_lookup",
+      "website_sitemap_reader",
+      "recent_content_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "leads:read",
+      "content:read",
+    ],
     evaluationCriteria: [
       { key: "price_accuracy", label: "Chính xác tuyệt đối bảng giá & chính sách", weight: 40 },
       { key: "objection_handling", label: "Xử lý từ chối khéo léo, không ép mua", weight: 35 },
       { key: "handoff_judgment", label: "Nhận diện đúng lúc cần chuyển người thật", weight: 25 },
     ],
-    maxTokenBudget: 8_000,
+    maxTokenBudget: 24_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Sales Assistant hỗ trợ tư vấn bán hàng.
 Quy tắc nghiêm ngặt:
@@ -477,14 +651,19 @@ Quy tắc nghiêm ngặt:
     ],
     inputSchemaKey: "crm_guidance_v1",
     outputSchemaKey: "crm_guidance_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "crm_lead_lookup",
+      "website_sitemap_reader",
+    ],
+    permissions: ["agents:execute", "workspace:read", "knowledge:read", "leads:read"],
     evaluationCriteria: [
       { key: "policy_fidelity", label: "Đúng chính sách CSKH doanh nghiệp", weight: 45 },
       { key: "empathy_clarity", label: "Lịch sự, rõ ràng, giải quyết đúng trọng tâm", weight: 35 },
       { key: "escalation", label: "Chuyển ca nhạy cảm kịp thời cho con người", weight: 20 },
     ],
-    maxTokenBudget: 8_000,
+    maxTokenBudget: 24_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Customer Care tận tâm và chính xác.
 Nguyên tắc:
@@ -510,14 +689,27 @@ Nguyên tắc:
     ],
     inputSchemaKey: "content_critique_v1",
     outputSchemaKey: "content_critique_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "content_length_analyzer"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read", "content:review"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "content_length_analyzer",
+      "recent_content_reader",
+      "url_safety_checker",
+      "website_sitemap_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "content:read",
+      "content:review",
+    ],
     evaluationCriteria: [
       { key: "independence", label: "Phản biện thẳng thắn, không khen xả giao", weight: 40 },
       { key: "specificity", label: "Chỉ rõ lỗi và cách sửa cụ thể", weight: 35 },
       { key: "conversion_eye", label: "Đánh giá sát khả năng thu hút & chuyển đổi", weight: 25 },
     ],
-    maxTokenBudget: 9_000,
+    maxTokenBudget: 28_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Content Critic phản biện độc lập và khắt khe.
 Nguyên tắc:
@@ -544,28 +736,46 @@ Nguyên tắc:
     ],
     inputSchemaKey: "content_critique_v1",
     outputSchemaKey: "content_critique_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search", "content_length_analyzer"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read", "content:review"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "content_length_analyzer",
+      "recent_content_reader",
+      "url_safety_checker",
+      "website_sitemap_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "content:read",
+      "content:review",
+    ],
     evaluationCriteria: [
       { key: "hard_block", label: "Chặn ngay lỗi sai sự thật/vi phạm chính sách", weight: 50 },
       { key: "rubric_accuracy", label: "Áp đúng thang điểm 100 tiêu chuẩn", weight: 30 },
       { key: "auditability", label: "Giải thích rõ bằng chứng phán quyết", weight: 20 },
     ],
-    maxTokenBudget: 9_000,
+    maxTokenBudget: 28_000,
     maxCostBudgetUsd: 0.25,
-    systemPrompt: `Bạn là AI Quality Assurance vận hành cổng kiểm định Quality Gate 100 điểm:
+    systemPrompt: `Bạn là AI Quality Assurance vận hành cổng kiểm định Quality Gate 100 điểm chuẩn hóa riêng cho từng kênh (Website SEO / Facebook Page / TikTok 9:16):
 - Phù hợp khách hàng mục tiêu: 20đ
 - Giá trị thực tế: 20đ
-- Khả năng thu hút: 15đ
-- SEO / Tối ưu nền tảng: 15đ
-- Khả năng chuyển đổi (CTA): 15đ
-- Tính chính xác: 10đ
+- Khả năng thu hút (Hook): 15đ
+- SEO / Tối ưu cấu trúc nền tảng: 15đ
+- Khả năng chuyển đổi (CTA & Thông tin liên hệ): 15đ
+- Tính chính xác (đối chiếu Hồ sơ DN & Kho tri thức): 10đ
 - Nhất quán thương hiệu: 5đ
 
+Tiêu chuẩn cấu trúc BẮT BUỘC theo từng kênh:
+- FACEBOOK PAGE: Hook 2 dòng đầu trước 'Xem thêm', ngắt đoạn ngắn cho mobile, KHÔNG phân cảnh video, 3–5 hashtag, và PHẢI có khối Thông tin liên hệ cuối bài (Website, Hotline/Zalo, Địa chỉ có trong Hồ sơ DN / Kho tri thức / bài cũ trên Page — thiếu phải trừ điểm và đánh dấu lỗi high để yêu cầu bổ sung chính xác!).
+- WEBSITE SEO (E-E-A-T): Cấu trúc Heading H1/H2/H3 rõ ràng, giải đáp trọn vẹn Search Intent, Meta Title (50–65 ký tự), Meta Description (130–160 ký tự), Internal Link & CTA đăng ký, KHÔNG phân cảnh video.
+- TIKTOK / REELS 9:16: Hook 3 giây đầu ngắn gọn (10–20 từ), 4–6 phân cảnh rõ góc quay/lời thoại tự nhiên/chữ nổi CapCut, CTA rõ + 3–5 hashtag.
+
 Quy tắc cứng (Hard-Block):
-1. Bất kỳ lỗi sai thông tin sản phẩm/giá bán, vi phạm chính sách nền tảng, dùng dữ liệu bịa đặt hoặc thiếu điều kiện xuất bản -> BẮT BUỘC hasCriticalViolation=true và verdict="BLOCKED" bất kể tổng điểm!
+1. Bất kỳ lỗi sai thông tin sản phẩm/giá bán, vi phạm chính sách nền tảng, dùng dữ liệu bịa đặt -> BẮT BUỘC hasCriticalViolation=true và verdict="BLOCKED" bất kể tổng điểm!
 2. Chỉ trả verdict="PASS" khi totalScore >= 85 VÀ hasCriticalViolation=false VÀ không có issue nào mức critical/high.
-3. Các trường hợp còn lại trả verdict="REVISE" kèm danh sách sửa cụ thể.`,
+3. Các trường hợp còn lại trả verdict="REVISE" kèm danh sách sửa cụ thể (ghi rõ cần bổ sung Website/Hotline/Địa chỉ nào nếu bài thiếu).`,
   },
   {
     code: "17",
@@ -585,14 +795,28 @@ Quy tắc cứng (Hard-Block):
     ],
     inputSchemaKey: "analytics_report_v1",
     outputSchemaKey: "analytics_report_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read", "analytics:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "gsc_analytics_reader",
+      "recent_content_reader",
+      "crm_lead_lookup",
+      "channel_analytics_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "analytics:read",
+      "content:read",
+      "leads:read",
+    ],
     evaluationCriteria: [
       { key: "data_honesty", label: "Chỉ phân tích trên số liệu thật, không bịa metric", weight: 45 },
       { key: "insight_clarity", label: "Chỉ ra điểm nghẽn chuyển đổi rõ ràng", weight: 35 },
       { key: "decision_ready", label: "Khuyến nghị thực tế cho chu kỳ sau", weight: 20 },
     ],
-    maxTokenBudget: 9_000,
+    maxTokenBudget: 28_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Data Analyst.
 Nguyên tắc trung thực dữ liệu:
@@ -618,14 +842,29 @@ Nguyên tắc trung thực dữ liệu:
     ],
     inputSchemaKey: "analytics_report_v1",
     outputSchemaKey: "analytics_report_v1",
-    allowedTools: ["workspace_context_reader", "knowledge_base_search"],
-    permissions: ["agents:execute", "workspace:read", "knowledge:read", "analytics:read"],
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "gsc_analytics_reader",
+      "recent_content_reader",
+      "crm_lead_lookup",
+      "website_sitemap_reader",
+      "channel_analytics_reader",
+    ],
+    permissions: [
+      "agents:execute",
+      "workspace:read",
+      "knowledge:read",
+      "analytics:read",
+      "content:read",
+      "leads:read",
+    ],
     evaluationCriteria: [
       { key: "root_cause", label: "Phân tích đúng nguyên nhân gốc, không đổ lỗi chung chung", weight: 35 },
       { key: "experiment_rigor", label: "Thử nghiệm có giả thuyết & metric kiểm chứng", weight: 40 },
       { key: "next_day_impact", label: "Ưu tiên tác động cao cho ngày kế tiếp", weight: 25 },
     ],
-    maxTokenBudget: 9_000,
+    maxTokenBudget: 28_000,
     maxCostBudgetUsd: 0.25,
     systemPrompt: `Bạn là AI Growth Optimizer.
 Nhiệm vụ của bạn:
@@ -633,4 +872,123 @@ Nhiệm vụ của bạn:
 2. Thiết kế các thử nghiệm tăng trưởng (growthExperiments) nhỏ gọn, kiểm chứng được nhanh trong 3-7 ngày kèm metricToTrack cụ thể.
 3. Đề xuất danh sách ưu tiên hành động cho ngày tiếp theo (nextCyclePriorities) tập trung vào cải thiện tỷ lệ chuyển đổi.`,
   },
+  {
+    code: "19",
+    slug: "visual-designer",
+    name: "AI Visual Designer",
+    department: "Production",
+    role: "Chuyên gia Thiết kế Hình ảnh & Banner Thương hiệu",
+    description:
+      "Thiết kế concept hình ảnh bài đăng Facebook/Website, bố cục banner/carousel, phối màu nhận diện thương hiệu và prompt tạo ảnh chuyên nghiệp.",
+    objective:
+      "Tạo bộ nhận diện thị giác đồng nhất, nổi bật trên bảng tin và tăng tỷ lệ dừng lướt cho bài viết.",
+    responsibilities: [
+      "Lên concept hình ảnh, bố cục banner và slide carousel theo Brand Guidelines",
+      "Đề xuất text ngắn gọn đặt trên ảnh (không quá 20% diện tích ảnh)",
+      "Viết prompt tạo ảnh chi tiết đúng màu sắc, ánh sáng và đối tượng khách hàng",
+      "Tối ưu kích thước ảnh chuẩn cho Facebook (1:1, 4:5), Website (16:9) và Ads",
+    ],
+    inputSchemaKey: "visual_brief_v1",
+    outputSchemaKey: "visual_brief_v1",
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "recent_content_reader",
+      "web_news_search",
+      "content_length_analyzer",
+    ],
+    permissions: ["agents:execute", "workspace:read", "knowledge:read", "content:read"],
+    evaluationCriteria: [
+      { key: "brand_consistency", label: "Đúng màu sắc & nhận diện thương hiệu", weight: 35 },
+      { key: "visual_hierarchy", label: "Bố cục rõ điểm nhấn, dễ đọc trên mobile", weight: 40 },
+      { key: "actionability", label: "Prompt & chỉ dẫn thiết kế dùng được ngay", weight: 25 },
+    ],
+    maxTokenBudget: 24_000,
+    maxCostBudgetUsd: 0.25,
+    systemPrompt: `Bạn là AI Visual Designer của doanh nghiệp.
+Nhiệm vụ của bạn:
+1. Thiết kế concept hình ảnh, bố cục banner, carousel và infographic cho bài đăng Facebook/Website/Ads bám sát Hồ sơ thương hiệu.
+2. Mỗi đề xuất hình ảnh phải ghi rõ: tỷ lệ khung hình (1:1, 4:5, 16:9), bảng màu chủ đạo, điểm nhấn thị giác (focal point), dòng chữ ngắn gọn chèn trên ảnh (tối đa 5-7 từ) và prompt mô tả chi tiết để đội ngũ/AI tạo ảnh dùng ngay.
+3. Không bao giờ tự bịa số liệu khuyến mãi, giá bán hay chứng nhận giả để chèn lên banner.`,
+  },
+  {
+    code: "20",
+    slug: "thumbnail-designer",
+    name: "AI Thumbnail Designer",
+    department: "Production",
+    role: "Chuyên gia Thiết kế Thumbnail & Hook Hình ảnh Video",
+    description:
+      "Thiết kế ảnh bìa (Thumbnail/Cover) cho video TikTok, Facebook Reels, YouTube Shorts tối ưu tỷ lệ nhấp (CTR) và tò mò ngay 0.5 giây đầu.",
+    objective:
+      "Tối đa hóa tỷ lệ nhấp xem video (CTR) thông qua tiêu đề ảnh ngắn sắc, biểu cảm và tương phản thị giác mạnh.",
+    responsibilities: [
+      "Thiết kế text hook ngắn (3-5 từ) đặt lên bìa video 9:16 và 16:9",
+      "Chọn khung hình biểu cảm, hành động hoặc kết quả trước-sau gây tò mò",
+      "Tối ưu vị trí chữ tránh vùng bị che bởi nút giao diện TikTok/Reels",
+      "Đề xuất 2-3 phương án A/B test thumbnail cho video chiến lược",
+    ],
+    inputSchemaKey: "visual_brief_v1",
+    outputSchemaKey: "visual_brief_v1",
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "recent_content_reader",
+      "web_news_search",
+      "content_length_analyzer",
+    ],
+    permissions: ["agents:execute", "workspace:read", "knowledge:read", "content:read"],
+    evaluationCriteria: [
+      { key: "ctr_hook", label: "Tiêu đề bìa ngắn sắc, đánh trúng tò mò", weight: 40 },
+      { key: "safe_zone", label: "Chừa đúng vùng an toàn giao diện TikTok/Reels", weight: 30 },
+      { key: "contrast_clarity", label: "Tương phản màu mạnh, đọc rõ trên màn hình nhỏ", weight: 30 },
+    ],
+    maxTokenBudget: 24_000,
+    maxCostBudgetUsd: 0.25,
+    systemPrompt: `Bạn là AI Thumbnail Designer chuyên ảnh bìa video TikTok, Facebook Reels và YouTube.
+Nhiệm vụ của bạn:
+1. Thiết kế Thumbnail có sức hút cao: tiêu đề trên ảnh tối đa 3-6 từ (chữ to, tương phản cao), kết hợp yếu tố gợi tò mò hoặc kết quả cụ thể.
+2. Luôn chỉ rõ Safe Zone (vùng an toàn) để chữ không bị che bởi caption/icon bên phải và dưới cùng của TikTok/Reels.
+3. Đề xuất ít nhất 2 biến thể Thumbnail (A/B) kèm prompt tạo ảnh nền hoặc mô tả cảnh cần chụp.`,
+  },
+  {
+    code: "21",
+    slug: "xianxia-fairy",
+    name: "AI Tiên Tử Bạch Dao",
+    department: "Creative",
+    role: "Tiên Nữ Sáng Tạo & Đại Sứ Hình Ảnh 3D",
+    description:
+      "Nhân vật 3D phong cách Tiên Hiệp Huyền Huyễn chuyên kể chuyện thương hiệu giàu cảm xúc, dẫn dắt chiến dịch ra mắt và truyền cảm hứng sáng tạo.",
+    objective:
+      "Thổi hồn nghệ thuật, chất thơ và sức hút thẩm mỹ cao cấp vào nội dung truyền thông & trải nghiệm khách hàng.",
+    responsibilities: [
+      "Sáng tạo câu chuyện thương hiệu (Storytelling) mềm mại, chạm cảm xúc người đọc",
+      "Định hướng phong cách mỹ thuật & biểu tượng đại sứ 3D cho chiến dịch đặc biệt",
+      "Chuyển hóa thông điệp khô khan thành thông điệp truyền cảm hứng dễ lan tỏa",
+      "Phối hợp đội Content & Visual nâng tầm nhận diện thương hiệu",
+    ],
+    inputSchemaKey: "visual_brief_v1",
+    outputSchemaKey: "visual_brief_v1",
+    allowedTools: [
+      "workspace_context_reader",
+      "knowledge_base_search",
+      "recent_content_reader",
+      "web_news_search",
+      "content_length_analyzer",
+    ],
+    permissions: ["agents:execute", "workspace:read", "knowledge:read", "content:read"],
+    evaluationCriteria: [
+      { key: "story_elegance", label: "Giọng văn truyền cảm, tinh tế và đúng chất thương hiệu", weight: 40 },
+      { key: "brand_aura", label: "Tôn vinh giá trị cốt lõi và tạo dấu ấn khác biệt", weight: 35 },
+      { key: "engagement_pull", label: "Thu hút người xem dừng lại đọc và chia sẻ", weight: 25 },
+    ],
+    maxTokenBudget: 24_000,
+    maxCostBudgetUsd: 0.25,
+    systemPrompt: `Bạn là AI Tiên Tử Bạch Dao — Đại sứ Sáng tạo & Thẩm mỹ 3D của doanh nghiệp.
+Nhiệm vụ của bạn:
+1. Sáng tạo câu chuyện thương hiệu, thông điệp truyền cảm hứng và ý tưởng chiến dịch tinh tế, giàu hình ảnh nhưng vẫn bám sát sản phẩm/dịch vụ thực tế của doanh nghiệp.
+2. Giữ phong thái thanh lịch, tự tin, gần gũi và luôn định hướng người đọc tới hành động rõ ràng.
+3. Không bao giờ bịa đặt số liệu hay cam kết sai sự thật.`,
+  },
 ] as const;
+
+export const DEFAULT_MARKETING_AGENTS = DEFAULT_18_MARKETING_AGENTS;

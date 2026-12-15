@@ -4,6 +4,7 @@ import {
   extractCorrelationId,
 } from "@/core/errors/api-response";
 import {
+  assertSameOriginForCookieAuth,
   enforceRateLimit,
   requireWorkspaceAccess,
 } from "@/core/security/guard";
@@ -26,6 +27,31 @@ export async function GET(request: Request, context: RouteContext) {
     const service = createMarketingService();
     const detail = await service.getContentDetail(workspaceId, contentId);
     return apiSuccess(detail, correlationId);
+  } catch (error) {
+    return apiError(error, correlationId);
+  }
+}
+
+export async function DELETE(request: Request, context: RouteContext) {
+  const correlationId = extractCorrelationId(request);
+  try {
+    enforceRateLimit(request, apiRateLimiter, "marketing:contents:delete");
+    assertSameOriginForCookieAuth(request);
+    const { workspaceId, contentId } = await context.params;
+    const access = await requireWorkspaceAccess(
+      request,
+      workspaceId,
+      "content:write",
+    );
+
+    const service = createMarketingService();
+    const deleted = await service.deleteContentItem(
+      access.actor,
+      workspaceId,
+      contentId,
+      correlationId,
+    );
+    return apiSuccess({ deletedId: deleted.id }, correlationId);
   } catch (error) {
     return apiError(error, correlationId);
   }
